@@ -1,0 +1,118 @@
+local radius = CreateConVar("adava_ai_hearing", "650", FCVAR_ARCHIVE, "Public chat hearing radius (0 disables chat)", 0, 4096)
+local listeners, speakers, queue = {}, {}, {}
+local chat = {}
+AdavaAI.Chat = chat
+
+hook.Add("AdavaAINPCSpawned", "AdavaAI.Listener", function(ent, id)
+    listeners[ent] = AdavaAI.NPC.GetDefinition(id).name
+end)
+
+hook.Add("AdavaAINPCRemoved", "AdavaAI.Listener", function(ent)
+    listeners[ent] = nil
+end)
+
+hook.Add("PlayerDisconnected", "AdavaAI.Chat", function(ply)
+    speakers[ply] = nil
+end)
+
+local function nearby(ply, ent)
+    local range = radius:GetInt()
+    return range > 0 and IsValid(ply) and ply:Alive() and IsValid(ent) and
+        ply:GetPos():DistToSqr(ent:GetPos()) <= range * range
+end
+
+-- Keep the original public message intact. No prefix, name filter or aim check.
+hook.Add("PlayerSay", "AdavaAI.Chat", function(ply, text, teamOnly)
+    if teamOnly or not IsValid(ply) or ply:IsBot() or not GetConVar("adava_ai_enabled"):GetBool() then return end
+    text = text:Trim()
+    if text == "" or #text > 512 or text:match("^[!/]") or #queue >= 8 then return end
+    local now = RealTime()
+    local speaker = speakers[ply] or {}
+    if now < (speaker.nextLine or 0) then return end
+    local candidates, distances = {}, {}
+    for ent, name in pairs(listeners) do
+        if nearby(ply, ent) then
+            local distance = ply:GetPos():DistToSqr(ent:GetPos())
+            if not distances[name] or distance < distances[name] then
+                candidates[name], distances[name] = ent, distance
+            end
+        end
+    end
+    if not next(candidates) then return end
+    speakers[ply] = speaker
+    speaker.nextLine = now + 0.6
+    speaker.quietUntil = now + 25
+    table.insert(queue, {
+        chat = true, ent = ply, text = text, candidates = candidates, expires = now + 20
+    })
+end)
+
+function chat.Clear()
+    queue, speakers = {}, {}
+end
+
+timer.Create("AdavaAI.ChatExpiry", 5, 0, function()
+    for ply, speaker in pairs(speakers) do
+        if not IsValid(ply) or RealTime() >= speaker.quietUntil then speakers[ply] = nil end
+    end
+end)
+
+function chat.Waiting()
+    return #queue > 0
+end
+
+function chat.InConversation(ply)
+    return speakers[ply] and RealTime() < speakers[ply].quietUntil
+end
+
+function chat.Next()
+    while #queue > 0 do
+        local job = table.remove(queue, 1)
+        local speaker = speakers[job.ent]
+        if speaker and RealTime() < job.expires then
+            local names = {}
+            for name, ent in pairs(job.candidates) do
+                if nearby(job.ent, ent) and #name <= 96 then names[#names + 1] = name end
+            end
+            if #names > 0 then
+                table.sort(names, function(a, b)
+                    local pos = job.ent:GetPos()
+                    return pos:DistToSqr(job.candidates[a]:GetPos()) < pos:DistToSqr(job.candidates[b]:GetPos())
+                end)
+                while #names > 8 do table.remove(names) end
+                job.offered = {}
+                for _, name in ipairs(names) do job.offered[name] = job.candidates[name] end
+                local scene = { kind = "chat", listeners = names, message = job.text }
+                if speaker.last and RealTime() < speaker.untilTime and
+                    job.offered[speaker.last.character] == speaker.bot and nearby(job.ent, speaker.bot) then
+                    scene.recent = speaker.last
+                end
+                return job, scene
+            end
+        end
+    end
+end
+
+function chat.Receive(job, choice)
+    local ply = job.ent
+    local speaker = speakers[ply]
+    if not speaker or RealTime() >= job.expires then return "expired" end
+    if not istable(choice) then return end
+    if choice.action == "ignore" then
+        speaker.last = nil
+        return "ignored"
+    end
+    if choice.action ~= "reply" or not isstring(choice.recipient) then return end
+    local ent = job.offered[choice.recipient]
+    if not IsValid(ent) or not nearby(ply, ent) then return "out of range" end
+    local speech = choice.speech
+    if not isstring(speech) or #speech > 560 or speech:find("%c") or not speech:find("%S") then return end
+    local length = utf8.len(speech)
+    if not length or length > 140 then return end
+    speaker.last = { character = choice.recipient, player = job.text, reply = speech }
+    speaker.bot = ent
+    speaker.untilTime = RealTime() + 45
+    speaker.quietUntil = speaker.untilTime
+    ply:ChatPrint(choice.recipient .. ": " .. speech)
+    return "replied"
+end

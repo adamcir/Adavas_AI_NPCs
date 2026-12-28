@@ -25,6 +25,45 @@ class DecisionTests(unittest.TestCase):
         ai.process(self.folder, "test")
         return json.loads(self.response.read_text(encoding="utf-8"))
 
+    def set_chat(self, text):
+        self.message["payload"] = {
+            "kind": "chat", "listeners": ["Dr. Kleiner"], "message": text,
+        }
+
+    @patch.object(ai, "generate")
+    def test_address_in_middle_and_unicode(self, generate):
+        self.set_chat("Well, Dr. Kleiner, how are you?")
+        generate.side_effect = [{"response": "1"}, {"response": '{"speech":"Všechno v pořádku!"}'}]
+        self.assertEqual(self.send()["payload"], {
+            "action": "reply", "recipient": "Dr. Kleiner", "speech": "Všechno v pořádku!",
+        })
+        self.assertEqual(generate.call_count, 2)
+
+    @patch.object(ai, "generate")
+    def test_mention_skips_generation(self, generate):
+        self.set_chat("Has anybody seen Dr. Kleiner?")
+        generate.return_value = {"response": "0"}
+        self.assertEqual(self.send()["payload"], {"action": "ignore"})
+        generate.assert_called_once()
+
+    @patch.object(ai, "generate")
+    def test_unknown_recipient_and_oversized_speech(self, generate):
+        self.set_chat("Hello, doctor.")
+        generate.return_value = {"response": "9"}
+        self.assertIn("error", self.send()["payload"])
+        generate.side_effect = [{"response": "1"}, {"response": json.dumps({"speech": "a" * 141})}]
+        self.assertIn("error", self.send()["payload"])
+
+    @patch.object(ai, "generate")
+    def test_switch_listener(self, generate):
+        self.set_chat("Barney, can you hear me?")
+        scene = self.message["payload"]
+        scene["listeners"].append("Barney")
+        scene["recent"] = {"character": "Dr. Kleiner", "player": "Hello!", "reply": "Hello."}
+        generate.side_effect = [{"response": "2"}, {"response": '{"speech":"Yes!"}'}]
+        self.assertEqual(self.send()["payload"]["recipient"], "Barney")
+        self.assertNotIn("recent", json.loads(generate.call_args.args[0]["prompt"]))
+
     @patch.object(ai, "generate")
     def test_decision(self, generate):
         choice = {"action": "observe", "speech": "Good morning!"}

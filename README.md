@@ -2,6 +2,10 @@
 
 NextBots for Garry's Mod with optional local Ollama decisions. Run [tools/install.bat](tools/install.bat), then [tools/start_ai.bat](tools/start_ai.bat) for AI. Start Sandbox on a map with a navmesh, aim at the ground and enter `adava_kleiner_spawn` in the player console. Multiplayer spawning requires admin privileges.
 
+## Talking to an NPC
+
+With the AI worker running, open normal public chat within 650 units of Dr. Kleiner. Try "By the way, Dr. Kleiner, what are you working on?" and follow up with "How does that work?" The model reads the whole message and can stay silent when you are talking about him or addressing another player. Replies appear in English in your chat. No command, prefix or aim required.
+
 ## Components
 
 - [adava_ai_core](adava_ai_core) provides a standalone NPC registry, instance management, movement, perception and diagnostics.

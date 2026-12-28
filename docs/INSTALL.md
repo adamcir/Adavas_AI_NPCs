@@ -13,7 +13,13 @@ Install Python 3.10+ and Ollama on the GMod server. Run `ollama pull llama3.2` o
 
 Wait for the worker to print the mailbox path. Spawn a bot and check `adava_ai_status`. With `adava_ai_debug 1`, the server logs each applied model decision as `[AdavaAI] Ollama`. A visible player may receive a short line in chat. Stop the worker with Ctrl+C. Set `adava_ai_enabled 0` on the server to disable requests, or `adava_ai_enabled 1` to resume.
 
-The worker reads only game-generated scene summaries from `garrysmod/data/adava_ai/request.json` and publishes `response.json` in the same directory. It contacts Ollama on 127.0.0.1:11434. This mode works without LuaSocket or special launch flags.
+The worker reads scene summaries and nearby public chat from `garrysmod/data/adava_ai/request.json` and publishes `response.json` in the same directory. It contacts Ollama on 127.0.0.1:11434. This mode works without LuaSocket or special launch flags.
+
+## Public chat
+
+Type a normal message near a living NPC. The server sends nearby public messages to the local model even if the NPC's name is absent. Team chat, messages from dead players and bots, and lines starting with ! or / are skipped. The NPC can hear behind itself and through walls within the configured radius. The server prints the reply only to the speaker. Conversation text stays out of the worker console.
+
+Set `adava_ai_hearing 0` on the server to disable listening while keeping autonomous AI. The default is 650 world units. The last answered exchange is available for follow-up questions for 45 seconds per speaker. If the model decides the player is speaking to someone else, the conversation ends. Intent recognition depends on the selected model and can misinterpret indirect language.
 
 ## Legacy TCP probe (separate diagnostic)
 

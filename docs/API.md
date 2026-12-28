@@ -42,4 +42,10 @@ The default wander_observe planner sends the character name, traits, current act
 
 The allowed choices are idle, look_around, wander and observe. Only the observed player can receive a speech line, limited to 140 printable ASCII characters every 18 seconds per bot. Model text is displayed through ChatPrint. Custom actions remain under Lua control.
 
+## Chat routing
+
+The server listens to PlayerSay without consuming the event. A chat request uses kind=chat, message, listeners (up to eight distinct nearby names, nearest instance per name) and optionally recent with character, player and reply. The worker classifies the addressee before generating speech. An ignore response skips generation. A reply contains a recipient from the offered list and up to 140 printable characters. The server checks range and entity validity again before ChatPrint.
+
+Chat gets the next available worker slot before autonomous decisions. The queue holds eight messages, throttled to one every 0.6 seconds per player. Messages expire 20 seconds after receipt. The worker receives only dialogue and character names for chat. The previous exchange is scoped to the same player and NPC instance.
+
 Reload the map after editing registrations. Running the loader again preserves the active registry.

@@ -6,6 +6,8 @@
 - Compiled all Lua sources with LuaJIT 2.1. Simulated both addon load orders, repeated loading, duplicate IDs, negative speed, definition copy isolation, spawn limits, missing navmesh and removal with a stubbed game API.
 - Tested the Python TCP server over loopback with a split header, valid hello, malformed JSON and an oversized frame.
 
+Run `python -B -m unittest bridge.test_ai` from the repository root for offline protocol and chat tests with mocked model outputs.
+
 ## Manual GMod checks still pending
 
 Restart the map after each change to the addon set.
@@ -15,3 +17,4 @@ Restart the map after each change to the addon set.
 3. Block the route with a prop and verify recovery and replanning. On a map without navigation data, expect idle and one warning per map.
 4. Use Undo while walking and verify that `adava_ai_status` reports one fewer bot. Check the limit and test multiplayer permissions as a regular player.
 5. Start tools/start_ai.bat and check for Ollama lines in the debug log. Move out of view during inference and check that stale observations are discarded. Stop the worker and confirm offline movement continues. Restart it and verify automatic recovery. Toggle adava_ai_enabled and remove a bot while a request is pending. Verify client overlays and server logs on listen and dedicated servers.
+6. Stand behind Kleiner. Try "I was wondering, Dr. Kleiner, what are you building?" and then "Why is that?" within 45 seconds. Expect a private English reply to each. Try "Barney, have you seen Dr. Kleiner?" and expect silence. Verify that a second player has separate context, that team chat is skipped and that walking out of earshot before delivery cancels the reply. Try two Kleiners and check for a single response.
