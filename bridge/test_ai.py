@@ -38,7 +38,7 @@ class DecisionTests(unittest.TestCase):
         couch = {"model": "furniturecouch002a.mdl", "distance": 66}
         washer = {"model": "models/props_c17/FurnitureWashingMachine001a.mdl", "distance": 74}
         scene["characters"] = {name: {"holding": True, "environment": {"object": couch}}}
-        generate.return_value = {"response": "1"}
+        generate.return_value = {"response": '{"recipient":1}'}
         first = self.send()["payload"]
         self.assertIn("couch", first["speech"])
         scene["recent"] = {"character": name, "player": scene["message"], "reply": first["speech"]}
@@ -56,14 +56,15 @@ class DecisionTests(unittest.TestCase):
         empty = self.send()["payload"]
         self.assertIn("can't see", empty["speech"])
         self.assertEqual(empty["seenModel"], "")
-        self.assertFalse(any("format" in call.args[0] for call in generate.call_args_list))
+        generate.assert_called_once()
+        self.assertIn("recipient", generate.call_args.args[0]["format"]["properties"])
 
     @patch.object(ai, "generate")
     def test_dryer_and_unknown_prop(self, generate):
         self.set_chat("Kleinere, co teď vidíš?")
         env = {"object": {"model": "laundry_dryer002.mdl"}}
         self.message["payload"]["characters"] = {"Dr. Kleiner": {"environment": env}}
-        generate.return_value = {"response": "1"}
+        generate.return_value = {"response": '{"recipient":1}'}
         self.assertIn("clothes dryer", self.send()["payload"]["speech"])
         env["object"]["model"] = "unknown_workshop_prop.mdl"
         self.assertIn("can't identify", self.send()["payload"]["speech"])
@@ -76,14 +77,14 @@ class DecisionTests(unittest.TestCase):
             characters={"Dr. Kleiner": {"environment": {"object": {"model": "furniturecouch001a.mdl"}}}},
         )
         generate.side_effect = lambda body, _: {
-            "response": '{"intent":"talk","speech":"I am ready."}' if "system" in body else "1"
+            "response": '{"intent":"talk","speech":"I am ready."}' if "speech" in body["format"]["properties"] else '{"recipient":1}'
         }
         self.assertEqual(self.send()["payload"]["speech"], "I am ready.")
 
     @patch.object(ai, "generate")
     def test_address_in_middle_and_unicode(self, generate):
         self.set_chat("Well, Dr. Kleiner, how are you?")
-        generate.side_effect = [{"response": "1"}, {"response": '{"speech":"Všechno v pořádku!"}'}]
+        generate.side_effect = [{"response": '{"recipient":1}'}, {"response": '{"speech":"Všechno v pořádku!"}'}]
         self.assertEqual(self.send()["payload"], {
             "action": "reply", "recipient": "Dr. Kleiner", "speech": "Všechno v pořádku!",
         })
@@ -92,17 +93,48 @@ class DecisionTests(unittest.TestCase):
     @patch.object(ai, "generate")
     def test_mention_skips_generation(self, generate):
         self.set_chat("Has anybody seen Dr. Kleiner?")
-        generate.return_value = {"response": "0"}
+        generate.return_value = {"response": '{"recipient":0}'}
         self.assertEqual(self.send()["payload"], {"action": "ignore"})
         generate.assert_called_once()
 
     @patch.object(ai, "generate")
     def test_unknown_recipient_and_oversized_speech(self, generate):
         self.set_chat("Hello, doctor.")
-        generate.return_value = {"response": "9"}
+        generate.return_value = {"response": '{"recipient":9}'}
         self.assertIn("error", self.send()["payload"])
-        generate.side_effect = [{"response": "1"}, {"response": json.dumps({"speech": "a" * 141})}]
+        generate.side_effect = [{"response": '{"recipient":1}'}, {"response": json.dumps({"speech": "a" * (ai.MAX_SPEECH + 1)})}]
         self.assertIn("error", self.send()["payload"])
+
+    @patch.object(ai, "generate")
+    def test_long_utf8_chat_and_autonomous_speech(self, generate):
+        speech = "🧪" * ai.MAX_SPEECH
+        generate.return_value = {"response": json.dumps({"action": "observe", "speech": speech})}
+        self.assertEqual(self.send()["payload"]["speech"], speech)
+        self.set_chat("Kleiner, tell me more.")
+        self.message["payload"]["characters"] = {"Dr. Kleiner": {"profile": {"voice": "a" * 70000}}}
+        generate.side_effect = [{"response": '{"recipient":1}'},
+                                {"response": json.dumps({"speech": speech, "intent": "talk"})}]
+        self.assertEqual(self.send()["payload"]["speech"], speech)
+        self.assertLess(self.response.stat().st_size, ai.MAX_REPLY_SIZE)
+        receipt = {"request_id": "123_4", "outcome": "replied", "delivered": {"speech": speech}}
+        (self.folder / "result.json").write_text(json.dumps(receipt), encoding="utf-8")
+        with self.assertLogs(ai.history, level="INFO") as logs:
+            ai.process(self.folder, "test")
+        self.assertEqual(json.loads(logs.records[0].getMessage())["delivered"]["speech"], speech)
+
+    @patch.object(ai, "generate")
+    def test_math_keeps_position(self, generate):
+        self.set_chat("Kleiner, what is 6 times 7?")
+        self.message["payload"]["characters"] = {"Dr. Kleiner": {"holding": True}}
+        generate.side_effect = [{"response": '{"recipient":1}'},
+                                {"response": '{"speech":"That is easy!","intent":"resume"}'}]
+        answer = self.send()["payload"]
+        self.assertIn("42", answer["speech"])
+        self.assertEqual(answer["intent"], "talk")
+        self.assertIsNone(ai.arithmetic_fact("I have 2-3 cats."))
+        self.assertIsNone(ai.arithmetic_fact("What is 4 + 8 * 2?"))
+        self.assertEqual(ai.arithmetic_fact("What is 5 / 0?"), "Division by zero is undefined.")
+        self.assertEqual(generate.call_args.args[0]["format"]["properties"]["intent"]["enum"], ["talk"])
 
     @patch.object(ai, "generate")
     def test_switch_listener(self, generate):
@@ -110,7 +142,7 @@ class DecisionTests(unittest.TestCase):
         scene = self.message["payload"]
         scene["listeners"].append("Barney")
         scene["recent"] = {"character": "Dr. Kleiner", "player": "Hello!", "reply": "Hello."}
-        generate.side_effect = [{"response": "2"}, {"response": '{"speech":"Yes!"}'}]
+        generate.side_effect = [{"response": '{"recipient":2}'}, {"response": '{"speech":"Yes!"}'}]
         self.assertEqual(self.send()["payload"]["recipient"], "Barney")
         self.assertNotIn("recent", json.loads(generate.call_args.args[0]["prompt"]))
 
@@ -138,7 +170,7 @@ class DecisionTests(unittest.TestCase):
     def test_unknown_intent(self, generate):
         self.set_chat("Kleiner, what do you think?")
         self.message["payload"]["characters"] = {"Dr. Kleiner": {"profile": {}}}
-        generate.side_effect = [{"response": "1"}, {"response": '{"intent":"lua","speech":"OK"}'}]
+        generate.side_effect = [{"response": '{"recipient":1}'}, {"response": '{"intent":"lua","speech":"OK"}'}]
         self.assertIn("error", self.send()["payload"])
 
     @patch.object(ai, "generate")
@@ -155,7 +187,7 @@ class DecisionTests(unittest.TestCase):
     @patch.object(ai, "generate")
     def test_message_trace_and_delivery(self, generate):
         self.set_chat("Hello doctor!")
-        generate.side_effect = [{"response": "1"}, {"response": '{"speech":"Good afternoon!"}'}]
+        generate.side_effect = [{"response": '{"recipient":1}'}, {"response": '{"speech":"Good afternoon!"}'}]
         with self.assertLogs(ai.history, level="INFO") as logs:
             self.send()
             receipt = {"request_id": "123_4", "outcome": "replied", "delivered": {"speech": "Good afternoon!"}}

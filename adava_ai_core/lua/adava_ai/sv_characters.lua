@@ -4,7 +4,8 @@ local npc = AdavaAI.NPC
 local function loadJSON(folder, name)
     local path = folder .. "/" .. name .. ".json"
     local raw = file.Read(path, "GAME")
-    local data = raw and #raw <= 4096 and util.JSONToTable(raw, false, true)
+    -- Bound each loose JSON file before disabling the parser's key count limit.
+    local data = raw and #raw <= 256 * 1024 and util.JSONToTable(raw, true, true)
     if not istable(data) then error("Missing or invalid character file: " .. path) end
     return data
 end
@@ -18,9 +19,12 @@ local function register(id, folder)
         role = def.role, voice = personality.voice, biography = background.biography,
         interests = background.interests, goals = background.goals
     }
-    if not isstring(def.role) or not isstring(personality.voice) or not isstring(background.biography)
-        or not istable(def.personality) or not istable(background.interests) or not istable(background.goals)
-        or #util.TableToJSON(def.profile) > 1024 then
+    if not isstring(def.role)
+        or not isstring(personality.voice)
+        or not isstring(background.biography)
+        or not istable(def.personality)
+        or not istable(background.interests)
+        or not istable(background.goals) then
         error("Invalid character profile: " .. id)
     end
     local ok, err = npc.Register(id, def)

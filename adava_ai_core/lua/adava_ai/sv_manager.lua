@@ -88,7 +88,7 @@ concommand.Add("adava_ai_stop", function(ply)
             bot.memory.leader, bot.memory.hold = nil, nil
             bot.memory.order = (bot.memory.order or 0) + 1
             bot.memory.decision, bot.memory.nextDecision = nil, nil
-            ply:ChatPrint(bot.def.name .. ": I will decide what to do next.")
+            AdavaAI.Chat.Send(ply, bot.def.name, "I will decide what to do next.")
         end
     end
 end)

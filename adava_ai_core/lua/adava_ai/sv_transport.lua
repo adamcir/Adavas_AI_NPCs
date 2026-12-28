@@ -24,7 +24,10 @@ local function probe()
         protocol_version = 1, type = "hello", npc_id = "server",
         request_id = id, timestamp = os.time(), payload = {}
     })
-    local frame = string.char(0, 0, math.floor(#body / 256), #body % 256) .. body
+    if not body or #body < 1 or #body > AdavaAI.MaxRequestBytes then return finish("invalid frame") end
+    -- Four-byte big-endian length, matching bridge/server.py.
+    local frame = string.char(math.floor(#body / 16777216), math.floor(#body / 65536) % 256,
+        math.floor(#body / 256) % 256, #body % 256) .. body
     local offset, buffer, length = 1, "", nil
     local deadline = SysTime() + 3
     local function poll()
@@ -46,7 +49,9 @@ local function probe()
         if not length then
             local a, b, c, d = buffer:byte(1, 4)
             length = ((a * 256 + b) * 256 + c) * 256 + d
-            if length < 1 or length > 4096 then return finish("invalid frame") end
+            if length < 1 or length > AdavaAI.MaxRequestBytes then
+                return finish("invalid frame")
+            end
             buffer = ""
             return
         end

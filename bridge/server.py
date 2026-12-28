@@ -6,7 +6,7 @@ import struct
 import time
 from pathlib import Path
 
-MAX_FRAME = 4096
+MAX_FRAME = 16 * 1024 * 1024
 
 
 def reply(data):

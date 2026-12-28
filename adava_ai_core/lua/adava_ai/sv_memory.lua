@@ -14,7 +14,7 @@ local function load(id, ply)
     local state = { version = 1, relationship = { trust = 0, conversations = 0 }, memory = {} }
     if file.Exists(path, "DATA") then
         local raw = file.Read(path, "DATA")
-        state = raw and #raw < 65536 and util.JSONToTable(raw, true, true)
+        state = raw and #raw <= 512 * 1024 and util.JSONToTable(raw, true, true)
         if not istable(state) or state.version ~= 1 or not istable(state.memory) or
             not istable(state.relationship) or not isnumber(state.relationship.trust) or
             not isnumber(state.relationship.conversations) then

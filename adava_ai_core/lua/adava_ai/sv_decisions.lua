@@ -41,7 +41,7 @@ local function send(job, scene)
     local data = util.TableToJSON({
         protocol_version = 1, request_id = id, timestamp = os.time(), payload = scene
     })
-    if not data or #data > 65536 then
+    if not data or #data > AdavaAI.MaxRequestBytes then
         status = "scene exceeds the mailbox limit"
         retryAt = RealTime() + 1
         return
@@ -70,7 +70,7 @@ timer.Create("AdavaAI.Decisions", 0.25, 0, function()
     if RealTime() >= pending.deadline then return finish("bridge timeout, offline", 10) end
     local size = file.Size(response, "DATA")
     if size < 1 then return end
-    if size > 4096 then return finish("oversized reply", 10) end
+    if size > 64 * 1024 then return finish("oversized reply", 10) end
     local reply = util.JSONToTable(file.Read(response, "DATA") or "", true, true)
     file.Delete(response)
     if not istable(reply) or reply.protocol_version ~= 1 or reply.request_id ~= pending.id then return end
@@ -127,8 +127,7 @@ function decisions.Choose(ent, def, memory, visitor, prop, scene, objects)
         end
         local delivered
         if choice.item and visitor ~= choice.target then speech = nil end
-        if visitor and now >= (memory.nextSpeech or 0) and isstring(speech) and #speech <= 140 and
-            speech:match("^[ -~]+$") and speech:match("%a") and speech ~= memory.lastSpeech and
+        if visitor and now >= (memory.nextSpeech or 0) and speech ~= memory.lastSpeech and
             chat.Initiate(ent, visitor, def.name, speech) then
             memory.nextSpeech = now + 30
             memory.lastSpeech = speech

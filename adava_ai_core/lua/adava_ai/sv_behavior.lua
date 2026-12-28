@@ -135,9 +135,39 @@ npc.RegisterBehavior("wander_observe", function(ent, def, memory)
     return ({ "idle", "look_around", "wander" })[memory.phase]
 end)
 
+local animationSequences = {
+    [ACT_IDLE] = {
+        "idle_all_01",
+        "idle_all_02",
+        "idle"
+    },
+    [ACT_WALK] = {
+        "walk_all",
+        "walk"
+    },
+    [ACT_RUN] = {
+        "run_all_01",
+        "run_all_02",
+        "run"
+    }
+}
+
 local function animate(ent, activity)
-    if ent:SelectWeightedSequence(activity) < 0 then activity = ACT_IDLE end
-    ent:StartActivity(activity)
+    if not IsValid(ent) then return end
+
+    local seq = ent:SelectWeightedSequence(activity)
+    if seq < 0 then
+        for _, name in ipairs(animationSequences[activity] or {}) do
+            seq = ent:LookupSequence(name)
+            if seq >= 0 then break end
+        end
+    end
+    if seq < 0 then seq = ent:SelectWeightedSequence(ACT_IDLE) end
+    if seq >= 0 and ent:GetSequence() ~= seq then
+        ent:ResetSequence(seq)
+        ent:SetCycle(0)
+    end
+    ent:SetPlaybackRate(1)
 end
 
 npc.RegisterAction("idle", function(ent, def, memory)
@@ -205,7 +235,7 @@ npc.RegisterAction("follow", function(ent, def, memory, ply)
     local nextPlan, goal = 0, nil
     local function giveUp()
         memory.leader = nil
-        if IsValid(ply) then ply:ChatPrint(def.name .. ": I cannot reach you from here.") end
+        if IsValid(ply) then AdavaAI.Chat.Send(ply, def.name, "I cannot reach you from here.") end
         return failed(ent, memory)
     end
     ent.loco:SetDesiredSpeed(def.walkSpeed * 1.6)

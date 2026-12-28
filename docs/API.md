@@ -42,6 +42,8 @@ The default wander_observe planner sends the character name, traits, current act
 
 The model can choose idle, look_around, observe, invite, a specific inspection or a named destination. The server checks visibility, range and movement again after inference. Up to three visible physics props are described by model, distance, movement and fire state. The first is inspect, then inspect_2 and inspect_3. The server remembers the original entities so a change of order cannot silently switch targets. Inspect turns the bot toward the selected object for two to four seconds. The speech cooldown is 30 seconds.
 
+The base entity selects model activities for idle, walking and running. If an activity is unavailable it looks up named sequences such as `idle_all_01`, `walk_all` and `run_all_01`. BodyUpdate advances the animation and updates the model's available `move_x` and `move_y` pose parameters.
+
 ## Destinations
 
 One decision can offer up to eight named routes. Four sample the navmesh ahead, behind, left and right. The others approach the visitor or one of the visible props with a gap. Each option gives distance, path length, relative bearing, height change and distances to nearby points of interest. The model picks an action ID such as go_left or go_prop. Only the server keeps positions and entity references. It checks clearance, nav area, route length and the current target before walking. Failed goals are excluded for 15 seconds. The next scene carries the previous choice and last movement outcome.
@@ -50,7 +52,9 @@ Idle is a temporary autonomous decision. A stay order locks movement to the curr
 
 ## Chat routing
 
-The server listens to PlayerSay without consuming the event. A chat request uses kind=chat, message, listeners (up to eight distinct nearby names, nearest instance per name) and optionally recent with character, player and reply. The worker classifies the addressee before generating speech. An ignore response skips generation. A reply contains a recipient from the offered list and up to 140 printable characters. The server checks range and entity validity again before ChatPrint.
+The server listens to PlayerSay without consuming the event. A chat request uses kind=chat, message, listeners (up to eight distinct nearby names, nearest instance per name) and optionally recent with character, player and reply. The worker classifies the addressee before generating speech. An ignore response skips generation. Direct replies and spontaneous lines support up to 4096 printable Unicode characters (16 KiB of UTF-8). The server checks range and entity validity before sending the character name and speech privately via `AdavaAI_ChatMessage`. The client uses `chat.AddText` with a green speaker name.
+
+The local mailbox accepts requests up to 16 MiB and responses and delivery receipts up to 64 KiB. The optional TCP diagnostic uses a four-byte unsigned big-endian length and accepts frames up to 16 MiB.
 
 Chat gets the next available worker slot before autonomous decisions. The queue holds eight messages, throttled to one every 0.6 seconds per player. Messages expire 20 seconds after receipt. The worker receives the speaker name and character contexts. Only the selected profile and its player-specific history go into reply generation. The previous exchange is scoped to the same player and NPC instance.
 
@@ -62,7 +66,7 @@ Put three UTF-8 JSON files under `adava_ai/characters/<id>/` in a loose addon na
 - personality.json provides voice and a traits object with numeric values from 0 to 1.
 - background.json provides biography and lists of interests and goals.
 
-Each file is limited to 4096 bytes. The combined profile sent to the model is limited to 1024 bytes. Invalid packs report a server error independently of other packs. Use the Lua API for custom behaviors.
+Each JSON file can contain up to 256 KiB. The loader validates profile fields and personality traits before registration. Invalid packs report a server error independently of other packs. Use the Lua API for custom behaviors.
 
 ## Conversation and actions
 

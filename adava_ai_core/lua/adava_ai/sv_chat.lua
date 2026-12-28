@@ -1,7 +1,25 @@
-local radius = CreateConVar("adava_ai_hearing", "650", FCVAR_ARCHIVE, "Public chat hearing radius (0 disables chat)", 0, 4096)
-local listeners, speakers, queue = {}, {}, {}
+util.AddNetworkString("AdavaAI_ChatMessage")
+
 local chat = {}
 AdavaAI.Chat = chat
+
+local function validSpeech(speech)
+    if not isstring(speech) or #speech > 16384 or speech:find("%c") or not speech:find("%S") then return false end
+    local length = utf8.len(speech)
+    return length and length <= 4096
+end
+
+function chat.Send(ply, name, speech)
+    if not IsValid(ply) then return end
+
+    net.Start("AdavaAI_ChatMessage")
+    net.WriteString(name)
+    net.WriteString(speech)
+    net.Send(ply)
+end
+
+local radius = CreateConVar("adava_ai_hearing", "650", FCVAR_ARCHIVE, "Public chat hearing radius (0 disables chat)", 0, 4096)
+local listeners, speakers, queue = {}, {}, {}
 
 hook.Add("AdavaAINPCSpawned", "AdavaAI.Listener", function(ent, id)
     listeners[ent] = AdavaAI.NPC.GetDefinition(id).name
@@ -122,9 +140,8 @@ function chat.Receive(job, choice)
             speech = "The view just changed. Could you ask me again?"
         end
     end
-    if not isstring(speech) or #speech > 560 or speech:find("%c") or not speech:find("%S") then return end
-    local length = utf8.len(speech)
-    if not length or length > 140 then return end
+
+    if not validSpeech(speech) then return end
     local intent = choice.intent or "talk"
     if intent ~= "talk" and intent ~= "follow" and intent ~= "stop" and intent ~= "observe"
         and intent ~= "stay" and intent ~= "resume" and intent ~= "inspect" then return end
@@ -138,18 +155,19 @@ function chat.Receive(job, choice)
     speaker.bot = ent
     speaker.untilTime = RealTime() + 45
     speaker.quietUntil = speaker.untilTime
-    ply:ChatPrint(choice.recipient .. ": " .. speech)
+    chat.Send(ply, choice.recipient, speech)
     return "replied: " .. intent
 end
 
 -- A spontaneous line opens the same short follow-up window as a direct reply.
 function chat.Initiate(ent, ply, name, speech)
+    if not validSpeech(speech) then return false end
     if not IsValid(ply) or not ply:Alive() or not nearby(ply, ent) or chat.InConversation(ply) or chat.Waiting() then return false end
     local now = RealTime()
     speakers[ply] = {
         bot = ent, untilTime = now + 30, quietUntil = now + 30,
         last = { character = name, player = "", reply = speech }
     }
-    ply:ChatPrint(name .. ": " .. speech)
+    chat.Send(ply, name, speech)
     return true
 end

@@ -26,3 +26,10 @@ Restart the map after each change to the addon set.
 12. Place two visible physics props near a player. Check that inspect_2 tracks the second object even if the player is closer. Remove that prop during inference to verify stale target rejection.
 13. During a walk, type "Please Idle here for NPC test, kleiner." Wait for a stay receipt and watch for at least 15 seconds. Expect no displacement. Try another player's resume request, then release the bot as the original speaker with "Kleiner, resume." Repeat using adava_ai_stop with the worker offline.
 14. Ask the bot to stay. Put a couch in front of it and ask "What do you see in front of you, Kleiner?" Replace it with FurnitureWashingMachine001a.mdl and ask "And now?" within 45 seconds. Expect "washing machine" and the current focus model in the composing event. Repeat with laundry_dryer002.mdl and then an empty view. A wall must prevent identification. Swap the object during inference to check that an outdated description is withheld.
+
+## External character and chat regression checks
+
+1. Mount the Kleiner demo and an external player-model pack with a combined profile over 1024 bytes. Verify both IDs with `adava_ai_status`. Spawn both characters with their respective `<id>_spawn` commands.
+2. Check idle, walking and following on a navmesh. Watch the feet during turns and when stopping. Check running on a model with a run sequence using an action that requests ACT_RUN.
+3. Ask a nearby character for a detailed answer longer than 255 bytes. Check the colored name, final sentence and accented characters. A second player should see only their own replies. Repeat with an autonomous invitation.
+4. Ask the character to wait, then ask "What is 6 times 7?" Expect 42 and a talk intent. Change topics, then ask about a prop in front of the NPC. Replace it and ask "And now?" before removing it and asking again.
