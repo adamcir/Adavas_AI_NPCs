@@ -31,6 +31,56 @@ class DecisionTests(unittest.TestCase):
         }
 
     @patch.object(ai, "generate")
+    def test_swap_couch_for_washer_during_stay(self, generate):
+        self.set_chat("do you see what's in front of you, kleiner?")
+        scene = self.message["payload"]
+        name = "Dr. Kleiner"
+        couch = {"model": "furniturecouch002a.mdl", "distance": 66}
+        washer = {"model": "models/props_c17/FurnitureWashingMachine001a.mdl", "distance": 74}
+        scene["characters"] = {name: {"holding": True, "environment": {"object": couch}}}
+        generate.return_value = {"response": "1"}
+        first = self.send()["payload"]
+        self.assertIn("couch", first["speech"])
+        scene["recent"] = {"character": name, "player": scene["message"], "reply": first["speech"]}
+        scene["message"] = "And now?"
+        scene["characters"][name]["environment"] = {"object": couch, "objects": [couch, washer], "focus": washer}
+        current = self.send()["payload"]
+        self.assertIn("washing machine", current["speech"])
+        self.assertNotIn("couch", current["speech"])
+        self.assertEqual(current["seenModel"], washer["model"])
+        self.assertEqual(current["intent"], "talk")
+        self.assertTrue(current["sight"])
+        scene["message"] = "Now?"
+        scene["recent"].update(player="And now?", reply=current["speech"], sight=True)
+        scene["characters"][name]["environment"] = {"map": "gm_construct"}
+        empty = self.send()["payload"]
+        self.assertIn("can't see", empty["speech"])
+        self.assertEqual(empty["seenModel"], "")
+        self.assertFalse(any("format" in call.args[0] for call in generate.call_args_list))
+
+    @patch.object(ai, "generate")
+    def test_dryer_and_unknown_prop(self, generate):
+        self.set_chat("Kleinere, co teď vidíš?")
+        env = {"object": {"model": "laundry_dryer002.mdl"}}
+        self.message["payload"]["characters"] = {"Dr. Kleiner": {"environment": env}}
+        generate.return_value = {"response": "1"}
+        self.assertIn("clothes dryer", self.send()["payload"]["speech"])
+        env["object"]["model"] = "unknown_workshop_prop.mdl"
+        self.assertIn("can't identify", self.send()["payload"]["speech"])
+
+    @patch.object(ai, "generate")
+    def test_now_during_unrelated_chat_is_not_a_sight_question(self, generate):
+        self.set_chat("And now?")
+        self.message["payload"].update(
+            recent={"character": "Dr. Kleiner", "player": "Are you ready to leave?", "reply": "Not yet."},
+            characters={"Dr. Kleiner": {"environment": {"object": {"model": "furniturecouch001a.mdl"}}}},
+        )
+        generate.side_effect = lambda body, _: {
+            "response": '{"intent":"talk","speech":"I am ready."}' if "system" in body else "1"
+        }
+        self.assertEqual(self.send()["payload"]["speech"], "I am ready.")
+
+    @patch.object(ai, "generate")
     def test_address_in_middle_and_unicode(self, generate):
         self.set_chat("Well, Dr. Kleiner, how are you?")
         generate.side_effect = [{"response": "1"}, {"response": '{"speech":"Všechno v pořádku!"}'}]

@@ -115,6 +115,53 @@ def movement_request(text):
     return None
 
 
+PROP_NAMES = {
+    "washing machine": "furniturewashingmachine001a laundry_washer001a laundry_washer003",
+    "clothes dryer": "laundry_dryer001 laundry_dryer002 dryer",
+    "couch": "furniturecouch001a furniturecouch002a furniture_couch01a furniture_couch02a",
+    "chair": "furniturechair001a furniture_chair01a furniture_chair03a chair02a breenchair controlroom_chair001a",
+    "refrigerator": "furniturefridge001a kitchen_fridge001a",
+    "stove": "furniturestove001a kitchen_stove001a kitchen_stove002a",
+    "table": "furnituretable001a furnituretable002a",
+    "radiator": "furnitureradiator001a radiator01a",
+    "toilet": "furnituretoilet001a",
+    "bathtub": "furniturebathtub001a bathtub01a",
+    "oil drum": "oildrum001 oildrum001_explosive",
+    "blue barrel": "bluebarrel001",
+    "wooden crate": "wood_crate001a wood_crate002a wood_crate001a_damaged",
+}
+LABELS = {stem: name for name, stems in PROP_NAMES.items() for stem in stems.split()}
+
+
+def describe_props(environment):
+    """Translate observed model filenames into names without guessing at unknown props."""
+    for obj in [environment.get("object"), environment.get("focus"), *(environment.get("objects") or [])]:
+        if isinstance(obj, dict) and isinstance(obj.get("model"), str):
+            stem = obj["model"].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".mdl")
+            obj["label"] = LABELS.get(stem, "unidentified prop")
+    focus = environment.get("focus") or environment.get("object")
+    return focus if isinstance(focus, dict) else None
+
+
+def sight_question(text):
+    words = words_of(text)
+    return bool(re.search(
+        r"\b(what (?:do|can) you see|what(?: s| is) (?:right |there )?in front of you|"
+        r"(?:do|can) you see what|what (?:is|s) (?:this|that|it)(?: object)?$|what are you looking at|"
+        r"co (?:ted |tam |prave )?vidis|co (?:mas|je|stoji) pred tebou|co mas pred sebou|"
+        r"vidis co|na co se divas|co to je)\b", words))
+
+
+def identify(focus):
+    if not focus:
+        return "I can't see a prop clearly in front of me right now."
+    label = focus.get("label")
+    if not label or label == "unidentified prop":
+        return "I see an object in front of me, but I can't identify it."
+    article = "an" if label[0] in "aeiou" else "a"
+    return f"I see {article} {label} in front of me."
+
+
 def chat(scene, model, key="local"):
     names = scene["listeners"]
     text = scene["message"]
@@ -142,6 +189,13 @@ def chat(scene, model, key="local"):
     # Reserve only direct, named movement orders. Route ordinary speech through the model.
     number = None
     words = words_of(text)
+    follow_up = words in {"now", "and now", "what about now", "how about now", "ted", "a ted", "a co ted"}
+    visual_follow_up = (
+        follow_up and isinstance(recent, dict) and recent.get("character") in names
+        and (recent.get("sight") is True or sight_question(recent.get("player", "")))
+    )
+    if visual_follow_up:
+        number = str(names.index(recent["character"]) + 1)
     if movement_request(text):
         for index, name in enumerate(names, 1):
             full = words_of(name)
@@ -178,11 +232,18 @@ def chat(scene, model, key="local"):
     personal = context.get("personal") if isinstance(context, dict) else None
     if not isinstance(personal, dict):
         personal = {}
+    environment = context.get("environment") if isinstance(context, dict) else None
+    focus = describe_props(environment) if isinstance(environment, dict) else None
     trace(key, "composing", recipient=recipient, context=bool(context),
+          focus=focus, visible=environment.get("objects") if isinstance(environment, dict) else None,
           relationship=personal.get("relationship"), memories=len(personal.get("history") or []),
           following=context.get("following") if isinstance(context, dict) else None)
     if isinstance(recent, dict) and recent.get("character") == recipient:
         dialogue["recent"] = recent
+    # The model routes conversation. Direct identification uses current sight alone.
+    if isinstance(environment, dict) and not movement_request(text) and (sight_question(text) or visual_follow_up):
+        return {"action": "reply", "recipient": recipient, "intent": "talk",
+                "speech": identify(focus), "sight": True, "seenModel": focus.get("model") if focus else ""}
     schema = {"type": "object", "properties": {"speech": {"type": "string"}},
               "required": ["speech"], "additionalProperties": False}
     intents = ["talk", "observe", "follow", "stop", "stay", "resume"]
@@ -221,6 +282,7 @@ def decide(scene, model, key="local"):
         return chat(scene, model, key)
     if not isinstance(scene, dict) or scene.get("target") not in ("player", "prop", "none"):
         raise ValueError("invalid scene")
+    describe_props(scene)
     allowed = list(ACTIONS if scene["target"] != "none" else ACTIONS[:2])
     routes = scene.get("destinations", [])
     if not isinstance(routes, list) or len(routes) > 8:

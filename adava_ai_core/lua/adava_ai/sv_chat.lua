@@ -114,6 +114,14 @@ function chat.Receive(job, choice)
     local ent = job.offered[choice.recipient]
     if not IsValid(ent) or not nearby(ply, ent) then return "out of range" end
     local speech = choice.speech
+    -- The speaker can swap a prop while the address classifier is running.
+    if choice.sight == true then
+        local scene = AdavaAI.Senses.Describe(ent)
+        local model = scene.focus and scene.focus.model or ""
+        if model ~= choice.seenModel then
+            speech = "The view just changed. Could you ask me again?"
+        end
+    end
     if not isstring(speech) or #speech > 560 or speech:find("%c") or not speech:find("%S") then return end
     local length = utf8.len(speech)
     if not length or length > 140 then return end
@@ -126,7 +134,7 @@ function chat.Receive(job, choice)
     local instance = AdavaAI.NPC.GetInstance(ent)
     if not instance then return "removed" end
     AdavaAI.Memory.Remember(instance.id, ply, job.text, speech, intent)
-    speaker.last = { character = choice.recipient, player = job.text, reply = speech }
+    speaker.last = { character = choice.recipient, player = job.text, reply = speech, sight = choice.sight == true }
     speaker.bot = ent
     speaker.untilTime = RealTime() + 45
     speaker.quietUntil = speaker.untilTime

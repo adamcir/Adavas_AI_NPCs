@@ -1,16 +1,29 @@
 local npc = AdavaAI.NPC
 local warned = false
 
+local propClasses = {
+    prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true,
+    prop_dynamic = true, prop_dynamic_override = true
+}
+
 local function visible(ent, target, radius)
     if not IsValid(target) or (target:IsPlayer() and not target:Alive()) then return false end
     local offset = target:WorldSpaceCenter() - ent:EyePos()
     if offset:LengthSqr() > radius * radius or ent:GetForward():Dot(offset:GetNormalized()) < 0.25 then
         return false
     end
-    local trace = util.TraceLine({
-        start = ent:EyePos(), endpos = target:WorldSpaceCenter(), filter = ent
-    })
-    return trace.Entity == target or not trace.Hit
+    local function clear(point)
+        local trace = util.TraceLine({ start = ent:EyePos(), endpos = point, filter = ent })
+        return trace.Entity == target or not trace.Hit
+    end
+    if clear(target:WorldSpaceCenter()) then return true end
+    -- A low obstacle can hide the center of a large prop but leave its lid in view.
+    if propClasses[target:GetClass()] then
+        local center = target:OBBCenter()
+        center.z = center.z + (target:OBBMaxs().z - center.z) * 0.6
+        return clear(target:LocalToWorld(center))
+    end
+    return false
 end
 
 local senses = {}
@@ -29,7 +42,7 @@ local function scan(ent, radius)
     local props = {}
     local range = math.min(radius, 420)
     for _, target in ipairs(ents.FindInSphere(pos, range)) do
-        if target:GetClass() == "prop_physics" then props[#props + 1] = target end
+        if propClasses[target:GetClass()] then props[#props + 1] = target end
     end
     table.sort(props, function(a, b)
         return pos:DistToSqr(a:GetPos()) < pos:DistToSqr(b:GetPos())
@@ -48,14 +61,20 @@ function senses.Describe(ent, radius)
     if visitor then
         scene.player = { distance = math.floor(ent:GetRangeTo(visitor)), moving = visitor:GetVelocity():Length() > 25 }
     end
-    local descriptions = {}
+    local descriptions, best = {}, -math.huge
     for index, prop in ipairs(objects) do
         local model = string.GetFileFromFilename(prop:GetModel() or "unknown")
+        local offset = prop:WorldSpaceCenter() - ent:EyePos()
+        offset.z = 0
+        local alignment = ent:GetForward():Dot(offset:GetNormalized())
         descriptions[index] = {
             action = index == 1 and "inspect" or ("inspect_" .. index),
             class = prop:GetClass(), model = model, distance = math.floor(ent:GetRangeTo(prop)),
             moving = prop:GetVelocity():Length() > 25, onFire = prop:IsOnFire()
         }
+        -- Prefer a close object straight ahead over a prop at the edge of the view.
+        local score = alignment - descriptions[index].distance / 840
+        if score > best then scene.focus, best = descriptions[index], score end
     end
     scene.object = descriptions[1]
     if #objects > 1 then scene.objects = descriptions end
@@ -152,7 +171,7 @@ npc.RegisterAction("look_around", function(ent)
 end)
 
 npc.RegisterAction("inspect", function(ent, def, memory, object)
-    if not IsValid(object) or object:GetClass() ~= "prop_physics" then return "cancelled" end
+    if not IsValid(object) or not propClasses[object:GetClass()] then return "cancelled" end
     return face(ent, nil, 2 + 2 * (def.personality.curiosity or 0.5), object, def.perceptionRadius)
 end)
 
