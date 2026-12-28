@@ -12,9 +12,13 @@ Run `python -B -m unittest bridge.test_ai` from the repository root for offline 
 
 Restart the map after each change to the addon set.
 
-1. With core alone, check for an empty registry via `adava_ai_status`. With the demo alone, expect one missing dependency warning.
+1. With core alone, check for an empty registry via `adava_ai_status`. With the JSON demo alone, expect no spawn command.
 2. With both addons on gm_construct with navigation data, enable `adava_ai_debug 1` and run `adava_kleiner_spawn` twice. Check the model, walking animation and transitions between idle, look_around and wander. Move into view and hide behind a wall to check that observe ends.
-3. Block the route with a prop and verify recovery and replanning. On a map without navigation data, expect idle and one warning per map.
+3. Block the route with a prop and verify recovery and replanning. On a map without navigation data, expect observation and idle with one navigation warning per map.
 4. Use Undo while walking and verify that `adava_ai_status` reports one fewer bot. Check the limit and test multiplayer permissions as a regular player.
 5. Start tools/start_ai.bat and check for Ollama lines in the debug log. Move out of view during inference and check that stale observations are discarded. Stop the worker and confirm offline movement continues. Restart it and verify automatic recovery. Toggle adava_ai_enabled and remove a bot while a request is pending. Verify client overlays and server logs on listen and dedicated servers.
 6. Stand behind Kleiner. Try "I was wondering, Dr. Kleiner, what are you building?" and then "Why is that?" within 45 seconds. Expect a private English reply to each. Try "Barney, have you seen Dr. Kleiner?" and expect silence. Verify that a second player has separate context, that team chat is skipped and that walking out of earshot before delivery cancels the reply. Try two Kleiners and check for a single response.
+7. Ask Kleiner to follow you, turn a corner, then stop. Test another player trying to take over, a dead leader, an unreachable destination and the offline stop command.
+8. Inspect the console and history.jsonl. Match a public message, routing choice, proposed speech and delivery by ID. Leave hearing range while the model is replying and check for a cancelled delivery.
+9. Share a fact, let the save timer run and restart the map. Check that the fact appears in the same player's JSON and in the next conversation context. Try a different player, damage Kleiner and check that only the attacker's trust drops. Check the 12-event cap and reinstall both packs.
+10. Bring a physics prop into view near a visible visitor. Check inspect and invite decisions, the line-of-sight check, the speech throttle and a follow-up to a spontaneous line. Move or remove the prop during generation to test stale-scene rejection.

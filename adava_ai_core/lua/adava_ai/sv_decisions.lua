@@ -2,7 +2,7 @@
 local enabled = CreateConVar("adava_ai_enabled", "1", FCVAR_ARCHIVE, "Use local Ollama decisions", 0, 1)
 local request = "adava_ai/request.json"
 local response = "adava_ai/response.json"
-local allowed = { idle = true, look_around = true, wander = true, observe = true }
+local allowed = { idle = true, look_around = true, wander = true, observe = true, inspect = true, invite = true }
 local pending, retryAt, serial = nil, 0, 0
 local status = "waiting for NPC"
 local decisions = {}
@@ -13,7 +13,17 @@ function decisions.Status()
     return enabled:GetBool() and ("AI: " .. status) or "offline"
 end
 
+local function report(id, outcome, delivered)
+    if not id then return end
+    file.Write("adava_ai/result.json", util.TableToJSON({
+        request_id = id, outcome = outcome, delivered = delivered
+    }))
+end
+
 local function finish(message, delay)
+    if pending.chat or message:find("timeout") or message:find("cancelled") then
+        report(pending.id, message, pending.delivery)
+    end
     pending = nil
     status = message
     retryAt = RealTime() + delay
@@ -27,7 +37,11 @@ local function send(job, scene)
     local data = util.TableToJSON({
         protocol_version = 1, request_id = id, timestamp = os.time(), payload = scene
     })
-    if not data or #data > 4096 then return end
+    if not data or #data > 65536 then
+        status = "scene exceeds the mailbox limit"
+        retryAt = RealTime() + 1
+        return
+    end
     file.CreateDir("adava_ai")
     job.id = id
     job.deadline = RealTime() + 20
@@ -52,7 +66,7 @@ timer.Create("AdavaAI.Decisions", 0.25, 0, function()
     if RealTime() >= pending.deadline then return finish("bridge timeout, offline", 10) end
     local size = file.Size(response, "DATA")
     if size < 1 then return end
-    if size > 2048 then return finish("oversized reply", 10) end
+    if size > 4096 then return finish("oversized reply", 10) end
     local reply = util.JSONToTable(file.Read(response, "DATA") or "", true, true)
     file.Delete(response)
     if not istable(reply) or reply.protocol_version ~= 1 or reply.request_id ~= pending.id then return end
@@ -67,35 +81,59 @@ timer.Create("AdavaAI.Decisions", 0.25, 0, function()
     end
     local memory = pending.memory
     memory.decision = {
-        action = choice.action, speech = choice.speech, target = pending.target,
-        expires = RealTime() + 6
+        action = choice.action, speech = choice.speech, target = pending.target, object = pending.object, id = pending.id,
+        expires = RealTime() + 6, discovery = pending.discovery
     }
     memory.nextDecision = RealTime() + 5
     finish("last decision: " .. choice.action, 0.5)
 end)
 
-function decisions.Choose(ent, def, memory, target)
+function decisions.Choose(ent, def, memory, visitor, prop, scene)
+    local target = visitor or prop
     local choice = memory.decision
     memory.decision = nil
     if not enabled:GetBool() then return end
     local now = RealTime()
-    if choice and now < choice.expires and choice.target == target then
+    if choice and (now >= choice.expires or choice.target ~= target or choice.object ~= prop) then
+        report(choice.id, "scene changed or expired")
+        choice = nil
+    end
+    if choice then
         memory.previousChoice = choice.action
         if GetConVar("adava_ai_debug"):GetBool() then print("[AdavaAI] Ollama", ent, choice.action) end
         local speech = choice.speech
-        if IsValid(target) and target:IsPlayer() and not chat.InConversation(target) and now >= (memory.nextSpeech or 0) and
-            isstring(speech) and #speech <= 140 and speech:match("^[ -~]+$") and speech:match("%a") then
-            target:ChatPrint(def.name .. ": " .. speech)
-            memory.nextSpeech = now + 18
+        if choice.action == "invite" and (not visitor or memory.leader or ent:GetRangeTo(visitor) < 150
+            or (prop and scene.object.onFire)) then
+            report(choice.id, "invitation cancelled")
+            return
         end
+        local delivered
+        if visitor and now >= (memory.nextSpeech or 0) and isstring(speech) and #speech <= 140 and
+            speech:match("^[ -~]+$") and speech:match("%a") and speech ~= memory.lastSpeech and
+            chat.Initiate(ent, visitor, def.name, speech) then
+            memory.nextSpeech = now + 30
+            memory.lastSpeech = speech
+            if choice.discovery then memory.lastDiscovery = prop end
+            delivered = { recipient = visitor:Nick(), character = def.name, speech = speech }
+            local bot = AdavaAI.NPC.GetInstance(ent)
+            if bot then AdavaAI.Memory.Notice(bot.id, visitor, speech, choice.action, prop) end
+        end
+        report(choice.id, choice.action, delivered)
+        if choice.action == "invite" then return "observe" end
+        if choice.action == "inspect" and not prop then return end
         if choice.action ~= "observe" or IsValid(target) then return choice.action end
     end
     if pending or chat.Waiting() or now < retryAt or now < (memory.nextDecision or 0) then return end
-    local scene = {
-        name = def.name, personality = def.personality,
-        current = ent:GetNWString("AdavaState"), previous = memory.previousChoice,
-        target = IsValid(target) and (target:IsPlayer() and "player" or "prop") or "none"
-    }
-    if IsValid(target) then scene.distance = math.floor(ent:GetRangeTo(target)) end
-    send({ ent = ent, memory = memory, target = target }, scene)
+    scene.name = def.name
+    scene.character = AdavaAI.NPC.Character(ent, visitor)
+    scene.current = ent:GetNWString("AdavaState")
+    scene.previous = memory.previousChoice
+    scene.target = visitor and "player" or (prop and "prop" or "none")
+    scene.canInvite = visitor and not memory.leader and not chat.InConversation(visitor)
+        and now >= (memory.nextSpeech or 0) and scene.player.distance >= 150 or false
+    if scene.canInvite and prop and memory.lastDiscovery ~= prop and not scene.object.onFire then
+        scene.discovery = true
+    end
+    scene.lastSpeech = memory.lastSpeech
+    send({ ent = ent, memory = memory, target = target, object = prop, discovery = scene.discovery }, scene)
 end

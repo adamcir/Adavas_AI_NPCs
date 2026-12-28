@@ -26,13 +26,13 @@ else
 end
 ```
 
-On the server call `local ent, err = AdavaAI.NPC.Spawn("my_alyx", pos, ang, ply)`. Check for free space as shown in the demo. Trusted server scripts may omit the owner. Always pass the requesting player for permission checks and PlayerSpawnSENT. Call `ent:Remove()` to remove a bot.
+On the server call `local ent, err = AdavaAI.NPC.Spawn("my_alyx", pos, ang, ply)`. Check for free space as shown in sv_characters.lua. Trusted server scripts may omit the owner. Always pass the requesting player for permission checks and PlayerSpawnSENT. Call `ent:Remove()` to remove a bot.
 
 ## AdavaAI.NPC methods
 
-- Shared `Register(id, definition)` accepts a unique ID of up to 64 lowercase ASCII letters, digits and underscores starting with a letter. Supply name and model. Registration returns true or nil and an error. `GetDefinition(id)` and `ListDefinitions()` return copies. The demo registers only on the server.
+- Shared `Register(id, definition)` accepts a unique ID of up to 64 lowercase ASCII letters, digits and underscores starting with a letter. Supply name and model. Registration returns true or nil and an error. `GetDefinition(id)` and `ListDefinitions()` return copies. JSON packs register on the server.
 - Defaults are `behavior="wander_observe"`, `walkSpeed=100`, `wanderRadius=350`, `perceptionRadius=650` and `cooldown=3` seconds. Personality traits range from 0 to 1. Curiosity controls observation duration. Other traits are available to custom behaviors.
-- Server-side `Spawn` returns the entity or nil and an error. `GetInstance(ent)` returns a snapshot of id, state and memory or nil. Memory lasts until removal.
+- Server-side `Spawn` returns the entity or nil and an error. `GetInstance(ent)` returns a snapshot of id, state and memory or nil. Action memory lasts until removal. Personal memory is stored separately in the server data directory.
 - On the server, `RegisterBehavior(id, function(ent, def, memory) ... end)` registers a planner returning an action name and optional target. Register it before the NPC type. `RegisterAction(id, function(ent, def, memory, target) ... end)` registers an action running inside the NextBot coroutine. Enforce a timeout, yield with coroutine.yield() and return success, failed or cancelled. Both registration methods return true or nil and an error. Treat the instance definition as read-only.
 - Server hooks receive the entity first. Additional arguments are the type ID for `AdavaAINPCSpawned` and `AdavaAINPCRemoved`, previous and current states for `AdavaAINPCStateChanged`, action name for `AdavaAIActionStarted` and action name plus result for `AdavaAIActionFinished`.
 
@@ -40,12 +40,26 @@ On the server call `local ent, err = AdavaAI.NPC.Spawn("my_alyx", pos, ang, ply)
 
 The default wander_observe planner sends the character name, traits, current activity, previous AI choice, target category and distance to the local worker. One request can run at a time per server. The game keeps planning offline during inference and checks the same visible target again before applying a decision. A timed-out request expires after 20 seconds. Completed decisions expire after six seconds. Navigation and stuck recovery take priority.
 
-The allowed choices are idle, look_around, wander and observe. Only the observed player can receive a speech line, limited to 140 printable ASCII characters every 18 seconds per bot. Model text is displayed through ChatPrint. Custom actions remain under Lua control.
+Allowed autonomous choices are idle, look_around, wander, observe, inspect and invite. The server validates the visitor and prop again after inference. Speech reaches only a visible, living player within hearing range, with a cooldown of 30 seconds per bot and a limit of 140 printable ASCII characters. A spontaneous line opens a 30-second follow-up window. The environment includes the nearest visible player and an optional visible physics prop with model, distance, movement and fire state.
 
 ## Chat routing
 
 The server listens to PlayerSay without consuming the event. A chat request uses kind=chat, message, listeners (up to eight distinct nearby names, nearest instance per name) and optionally recent with character, player and reply. The worker classifies the addressee before generating speech. An ignore response skips generation. A reply contains a recipient from the offered list and up to 140 printable characters. The server checks range and entity validity again before ChatPrint.
 
-Chat gets the next available worker slot before autonomous decisions. The queue holds eight messages, throttled to one every 0.6 seconds per player. Messages expire 20 seconds after receipt. The worker receives only dialogue and character names for chat. The previous exchange is scoped to the same player and NPC instance.
+Chat gets the next available worker slot before autonomous decisions. The queue holds eight messages, throttled to one every 0.6 seconds per player. Messages expire 20 seconds after receipt. The worker receives the speaker name and character contexts. Only the selected profile and its player-specific history go into reply generation. The previous exchange is scoped to the same player and NPC instance.
+
+## JSON character packs
+
+Put three UTF-8 JSON files under `adava_ai/characters/<id>/` in a loose addon named `adava_ai_*`. The server loader registers each definition and its `<id>_spawn` command. Use lowercase IDs and the same model constraints as Register. See the [example pack](../adava_ai_kleiner_demo/adava_ai/characters/adava_kleiner).
+
+- identity.json provides name, role, model and optional planner settings.
+- personality.json provides voice and a traits object with numeric values from 0 to 1.
+- background.json provides biography and lists of interests and goals.
+
+Each file is limited to 4096 bytes. The combined profile sent to the model is limited to 1024 bytes. Invalid packs report a server error independently of other packs. Use the Lua API for custom behaviors.
+
+## Conversation and actions
+
+The worker classifies the listener before choosing an intent. Valid intents are talk, follow, stop and observe. Only the verified speaker can become the leader. A second player cannot override it. The game controls paths, stopping distance and entity validity. A chat job receives per-listener context with profile, personality, navigation, environment, following status and the speaker's personal history. After validating the result the game writes result.json so the worker can distinguish the proposed speech from the line actually delivered.
 
 Reload the map after editing registrations. Running the loader again preserves the active registry.

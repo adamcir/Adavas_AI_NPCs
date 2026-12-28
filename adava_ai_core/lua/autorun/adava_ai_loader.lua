@@ -9,9 +9,11 @@ AdavaAI = { Version = 1, NPC = {} }
 include("adava_ai/sh_registry.lua")
 if SERVER then
     include("adava_ai/sv_manager.lua")
+    include("adava_ai/sv_memory.lua")
     include("adava_ai/sv_chat.lua")
     include("adava_ai/sv_decisions.lua")
     include("adava_ai/sv_behavior.lua")
+    include("adava_ai/sv_characters.lua")
     include("adava_ai/sv_transport.lua")
 else
     include("adava_ai/cl_debug.lua")

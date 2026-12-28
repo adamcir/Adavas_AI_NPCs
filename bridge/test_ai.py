@@ -65,6 +65,78 @@ class DecisionTests(unittest.TestCase):
         self.assertNotIn("recent", json.loads(generate.call_args.args[0]["prompt"]))
 
     @patch.object(ai, "generate")
+    def test_character_context_and_order(self, generate):
+        self.set_chat("Kleinere, pojď za mnou.")
+        name = "Dr. Kleiner"
+        context = {
+            "profile": {"voice": "Precise", "role": "Scientist"},
+            "personal": {"history": [{"player": "I own a cat."}], "relationship": {"trust": 11}},
+        }
+        self.message["payload"]["characters"] = {name: context, "Other": {"secret": "private"}}
+        generate.return_value = {"response": '{"intent":"follow","speech":"Lead on!"}'}
+        self.assertEqual(self.send()["payload"]["intent"], "follow")
+        generate.assert_called_once()
+        request = generate.call_args.args[0]
+        self.assertEqual(json.loads(request["prompt"])["context"], context)
+        self.assertNotIn("private", request["prompt"])
+        self.assertEqual(request["format"]["properties"]["intent"]["enum"], ["follow"])
+        self.assertEqual(ai.movement_request("Doctor, stop following me!"), "stop")
+        self.assertEqual(ai.movement_request("Přestaň mě sledovat."), "stop")
+        self.assertIsNone(ai.movement_request("Please don't follow me."))
+
+    @patch.object(ai, "generate")
+    def test_unknown_intent(self, generate):
+        self.set_chat("Kleiner, what do you think?")
+        self.message["payload"]["characters"] = {"Dr. Kleiner": {"profile": {}}}
+        generate.side_effect = [{"response": "1"}, {"response": '{"intent":"lua","speech":"OK"}'}]
+        self.assertIn("error", self.send()["payload"])
+
+    @patch.object(ai, "generate")
+    def test_invitation_and_inspection_require_observations(self, generate):
+        generate.return_value = {"response": '{"action":"invite","speech":""}'}
+        self.assertIn("error", self.send()["payload"])
+        self.message["payload"]["canInvite"] = True
+        self.assertTrue(self.send()["payload"]["speech"])
+        generate.return_value = {"response": '{"action":"inspect","speech":"Watch the barrel."}'}
+        self.assertIn("error", self.send()["payload"])
+        self.message["payload"]["object"] = {"model": "barrel.mdl", "onFire": True}
+        self.assertEqual(self.send()["payload"]["action"], "inspect")
+
+    @patch.object(ai, "generate")
+    def test_message_trace_and_delivery(self, generate):
+        self.set_chat("Hello doctor!")
+        generate.side_effect = [{"response": "1"}, {"response": '{"speech":"Good afternoon!"}'}]
+        with self.assertLogs(ai.history, level="INFO") as logs:
+            self.send()
+            receipt = {"request_id": "123_4", "outcome": "replied", "delivered": {"speech": "Good afternoon!"}}
+            (self.folder / "result.json").write_text(json.dumps(receipt), encoding="utf-8")
+            ai.process(self.folder, "test")
+        events = [json.loads(record.getMessage()) for record in logs.records]
+        self.assertEqual([event["stage"] for event in events],
+                         ["heard", "address", "composing", "decision", "sent", "game"])
+        self.assertEqual(events[0]["message"], "Hello doctor!")
+        self.assertEqual(events[-1]["delivered"]["speech"], "Good afternoon!")
+        self.assertTrue(all(event["id"] == "123_4" for event in events))
+
+    @patch.object(ai, "generate")
+    def test_discovery_can_start_a_conversation(self, generate):
+        self.message["payload"].update(canInvite=True, discovery=True, object={"onFire": False})
+        generate.return_value = {"response": '{"action":"inspect","speech":""}'}
+        choice = self.send()["payload"]
+        self.assertEqual(choice["action"], "invite")
+        self.assertIn("closer", choice["speech"])
+        self.message["payload"]["object"]["onFire"] = True
+        self.assertEqual(self.send()["payload"], {"action": "inspect", "speech": ""})
+
+    @patch.object(ai, "generate")
+    def test_stop_after_follow(self, generate):
+        self.set_chat("Dr. Kleiner, stop following me.")
+        self.message["payload"]["characters"] = {"Dr. Kleiner": {"following": "you"}}
+        generate.return_value = {"response": '{"intent":"stop","speech":"I will wait here."}'}
+        self.assertEqual(self.send()["payload"]["intent"], "stop")
+        generate.assert_called_once()
+
+    @patch.object(ai, "generate")
     def test_decision(self, generate):
         choice = {"action": "observe", "speech": "Good morning!"}
         generate.return_value = {"response": json.dumps(choice)}

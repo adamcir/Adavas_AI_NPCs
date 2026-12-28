@@ -6,10 +6,14 @@ NextBots for Garry's Mod with optional local Ollama decisions. Run [tools/instal
 
 With the AI worker running, open normal public chat within 650 units of Dr. Kleiner. Try "By the way, Dr. Kleiner, what are you working on?" and follow up with "How does that work?" The model reads the whole message and can stay silent when you are talking about him or addressing another player. Replies appear in English in your chat. No command, prefix or aim required.
 
+Try "Dr. Kleiner, follow me." on a map with a navmesh. Say "Dr. Kleiner, stop following me." to end the walk. He can also inspect props, comment on movement or fire, and ask a nearby player to come over. A spontaneous line opens a follow-up window.
+
+The worker prints the message flow, including overheard public lines. The server stores its rotating log and each player's relationship and recent memories under `garrysmod/data/adava_ai/`. These files survive map changes and addon updates. [Data and retention](docs/INSTALL.md#server-data)
+
 ## Components
 
 - [adava_ai_core](adava_ai_core) provides a standalone NPC registry, instance management, movement, perception and diagnostics.
-- [adava_ai_kleiner_demo](adava_ai_kleiner_demo) registers Dr. Kleiner through the public API and adds a spawn command with Undo support.
+- [adava_ai_kleiner_demo](adava_ai_kleiner_demo) contains three JSON files describing Dr. Kleiner. The core reads the files and registers the spawn command with Undo support.
 - [bridge](bridge) sends local observations to Ollama. The model chooses an action and optional English speech. The game validates the choice and continues offline while waiting.
 - [tools](tools) contains the Windows installer for both addons.
 

@@ -1,0 +1,8 @@
+{
+  "name": "Dr. Kleiner",
+  "model": "models/kleiner.mdl",
+  "role": "Dr. Isaac Kleiner, experimental physicist and teleportation researcher",
+  "behavior": "wander_observe",
+  "walkSpeed": 100,
+  "perceptionRadius": 650
+}

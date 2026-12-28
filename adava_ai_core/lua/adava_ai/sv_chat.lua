@@ -23,7 +23,7 @@ end
 
 -- Keep the original public message intact. No prefix, name filter or aim check.
 hook.Add("PlayerSay", "AdavaAI.Chat", function(ply, text, teamOnly)
-    if teamOnly or not IsValid(ply) or ply:IsBot() or not GetConVar("adava_ai_enabled"):GetBool() then return end
+    if teamOnly or not IsValid(ply) or not ply:Alive() or ply:IsBot() or not GetConVar("adava_ai_enabled"):GetBool() then return end
     text = text:Trim()
     if text == "" or #text > 512 or text:match("^[!/]") or #queue >= 8 then return end
     local now = RealTime()
@@ -82,7 +82,14 @@ function chat.Next()
                 while #names > 8 do table.remove(names) end
                 job.offered = {}
                 for _, name in ipairs(names) do job.offered[name] = job.candidates[name] end
-                local scene = { kind = "chat", listeners = names, message = job.text }
+                local scene = { kind = "chat", listeners = names, message = job.text, speaker = job.ent:Nick(), characters = {} }
+                for _, name in ipairs(names) do
+                    local bot = job.offered[name]
+                    local context = AdavaAI.NPC.Character(bot, job.ent)
+                    context.environment = AdavaAI.Senses.Describe(bot)
+                    context.navigation = navmesh.IsLoaded()
+                    scene.characters[name] = context
+                end
                 if speaker.last and RealTime() < speaker.untilTime and
                     job.offered[speaker.last.character] == speaker.bot and nearby(job.ent, speaker.bot) then
                     scene.recent = speaker.last
@@ -97,6 +104,7 @@ function chat.Receive(job, choice)
     local ply = job.ent
     local speaker = speakers[ply]
     if not speaker or RealTime() >= job.expires then return "expired" end
+    if not istable(job.offered) then return "no listeners" end
     if not istable(choice) then return end
     if choice.action == "ignore" then
         speaker.last = nil
@@ -109,10 +117,30 @@ function chat.Receive(job, choice)
     if not isstring(speech) or #speech > 560 or speech:find("%c") or not speech:find("%S") then return end
     local length = utf8.len(speech)
     if not length or length > 140 then return end
+    local intent = choice.intent or "talk"
+    if intent ~= "talk" and intent ~= "follow" and intent ~= "stop" and intent ~= "observe" then return end
+    local refusal = AdavaAI.NPC.Request(ent, ply, intent)
+    if refusal then speech, intent = refusal, "talk" end
+    job.delivery = { recipient = choice.recipient, speech = speech, intent = intent }
+    local instance = AdavaAI.NPC.GetInstance(ent)
+    if not instance then return "removed" end
+    AdavaAI.Memory.Remember(instance.id, ply, job.text, speech, intent)
     speaker.last = { character = choice.recipient, player = job.text, reply = speech }
     speaker.bot = ent
     speaker.untilTime = RealTime() + 45
     speaker.quietUntil = speaker.untilTime
     ply:ChatPrint(choice.recipient .. ": " .. speech)
-    return "replied"
+    return "replied: " .. intent
+end
+
+-- A spontaneous line opens the same short follow-up window as a direct reply.
+function chat.Initiate(ent, ply, name, speech)
+    if not IsValid(ply) or not ply:Alive() or not nearby(ply, ent) or chat.InConversation(ply) or chat.Waiting() then return false end
+    local now = RealTime()
+    speakers[ply] = {
+        bot = ent, untilTime = now + 30, quietUntil = now + 30,
+        last = { character = name, player = "", reply = speech }
+    }
+    ply:ChatPrint(name .. ": " .. speech)
+    return true
 end
