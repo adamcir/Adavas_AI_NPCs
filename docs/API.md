@@ -40,7 +40,13 @@ On the server call `local ent, err = AdavaAI.NPC.Spawn("my_alyx", pos, ang, ply)
 
 The default wander_observe planner sends the character name, traits, current activity, previous AI choice, target category and distance to the local worker. One request can run at a time per server. The game keeps planning offline during inference and checks the same visible target again before applying a decision. A timed-out request expires after 20 seconds. Completed decisions expire after six seconds. Navigation and stuck recovery take priority.
 
-Allowed autonomous choices are idle, look_around, wander, observe, inspect and invite. The server validates the visitor and prop again after inference. Speech reaches only a visible, living player within hearing range, with a cooldown of 30 seconds per bot and a limit of 140 printable ASCII characters. A spontaneous line opens a 30-second follow-up window. The environment includes the nearest visible player and an optional visible physics prop with model, distance, movement and fire state.
+The model can choose idle, look_around, observe, invite, a specific inspection or a named destination. The server checks visibility, range and movement again after inference. Up to three visible physics props are described by model, distance, movement and fire state. The first is inspect, then inspect_2 and inspect_3. The server remembers the original entities so a change of order cannot silently switch targets. Inspect turns the bot toward the selected object for two to four seconds. The speech cooldown is 30 seconds.
+
+## Destinations
+
+One decision can offer up to eight named routes. Four sample the navmesh ahead, behind, left and right. The others approach the visitor or one of the visible props with a gap. Each option gives distance, path length, relative bearing, height change and distances to nearby points of interest. The model picks an action ID such as go_left or go_prop. Only the server keeps positions and entity references. It checks clearance, nav area, route length and the current target before walking. Failed goals are excluded for 15 seconds. The next scene carries the previous choice and last movement outcome.
+
+Idle is a temporary autonomous decision. A stay order locks movement to the current spot until its owner releases the bot, dies or leaves. Follow and stay take priority over delayed replies. While waiting for the worker the bot pauses instead of starting an unrelated random route. The offline planner resumes during backoff or when the worker is disabled.
 
 ## Chat routing
 
@@ -60,6 +66,6 @@ Each file is limited to 4096 bytes. The combined profile sent to the model is li
 
 ## Conversation and actions
 
-The worker classifies the listener before choosing an intent. Valid intents are talk, follow, stop and observe. Only the verified speaker can become the leader. A second player cannot override it. The game controls paths, stopping distance and entity validity. A chat job receives per-listener context with profile, personality, navigation, environment, following status and the speaker's personal history. After validating the result the game writes result.json so the worker can distinguish the proposed speech from the line actually delivered.
+The worker classifies the listener before choosing an intent. Valid intents are talk, follow, stop, stay, resume, inspect and observe. Only the verified speaker can become the leader. A second player cannot override it. The game controls paths, stopping distance and entity validity. A chat job receives per-listener context with profile, personality, navigation, environment, following status and the speaker's personal history. After validating the result the game writes result.json so the worker can distinguish the proposed speech from the line actually delivered.
 
 Reload the map after editing registrations. Running the loader again preserves the active registry.

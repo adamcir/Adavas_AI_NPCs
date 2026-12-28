@@ -118,7 +118,8 @@ function chat.Receive(job, choice)
     local length = utf8.len(speech)
     if not length or length > 140 then return end
     local intent = choice.intent or "talk"
-    if intent ~= "talk" and intent ~= "follow" and intent ~= "stop" and intent ~= "observe" then return end
+    if intent ~= "talk" and intent ~= "follow" and intent ~= "stop" and intent ~= "observe"
+        and intent ~= "stay" and intent ~= "resume" and intent ~= "inspect" then return end
     local refusal = AdavaAI.NPC.Request(ent, ply, intent)
     if refusal then speech, intent = refusal, "talk" end
     job.delivery = { recipient = choice.recipient, speech = speech, intent = intent }

@@ -36,6 +36,7 @@ function npc.Character(ent, ply)
     if not bot or not IsValid(ent) then return end
     local def = bot.def
     local context = {
+        holding = IsValid(bot.memory.hold),
         profile = def.profile, personality = def.personality,
         following = IsValid(bot.memory.leader) and (bot.memory.leader == ply and "you" or "someone else") or "nobody"
     }
@@ -49,33 +50,45 @@ end
 -- Chat may only request actions on the speaker. Never accept model entity IDs or coordinates.
 function npc.Request(ent, ply, intent)
     local bot = instances[ent]
-    if not bot or not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return end
+    if not bot or not IsValid(ply) or not ply:IsPlayer() or not ply:Alive() then return "I cannot act on that right now." end
     if bot.def.behavior ~= "wander_observe" and intent ~= "talk" then
         return "I cannot do that right now."
     end
     local memory = bot.memory
-    if intent ~= "follow" and intent ~= "stop" and intent ~= "observe" then return end
-    if IsValid(memory.leader) and memory.leader ~= ply then
+    if intent == "talk" then return end
+    if intent ~= "follow" and intent ~= "stop" and intent ~= "observe" and intent ~= "stay" and
+        intent ~= "resume" and intent ~= "inspect" then return "I cannot do that." end
+    local owner = memory.leader or memory.hold
+    if IsValid(owner) and owner ~= ply then
         return "I am already accompanying someone else."
     end
     if intent == "follow" then
         if not navmesh.IsLoaded() then return "I cannot find a route on this map." end
-        memory.leader = ply
-    elseif intent == "stop" then
-        memory.leader = nil
+        memory.leader, memory.hold = ply, nil
+    elseif intent == "stay" then
+        memory.leader, memory.hold = nil, ply
+    elseif intent == "stop" or intent == "resume" then
+        memory.leader, memory.hold = nil, nil
+    elseif intent == "inspect" then
+        local _, _, prop = AdavaAI.Senses.Describe(ent, bot.def.perceptionRadius)
+        if not prop then return "I cannot see an object to inspect right now." end
+        memory.inspect = prop
     end
+    if intent ~= "inspect" then memory.inspect = nil end
     memory.attention = ply
-    memory.decision = nil
+    memory.order = (memory.order or 0) + 1
+    memory.decision, memory.nextDecision = nil, nil
 end
 
 -- The current leader can always release their followers, even without the worker.
 concommand.Add("adava_ai_stop", function(ply)
     if not IsValid(ply) then return end
     for ent, bot in pairs(instances) do
-        if bot.memory.leader == ply then
-            bot.memory.leader = nil
-            bot.memory.decision = nil
-            ply:ChatPrint(bot.def.name .. ": I will stop here.")
+        if bot.memory.leader == ply or bot.memory.hold == ply then
+            bot.memory.leader, bot.memory.hold = nil, nil
+            bot.memory.order = (bot.memory.order or 0) + 1
+            bot.memory.decision, bot.memory.nextDecision = nil, nil
+            ply:ChatPrint(bot.def.name .. ": I will decide what to do next.")
         end
     end
 end)

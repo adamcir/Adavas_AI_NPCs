@@ -10,6 +10,12 @@ Try "Dr. Kleiner, follow me." on a map with a navmesh. Say "Dr. Kleiner, stop fo
 
 The worker prints the message flow, including overheard public lines. The server stores its rotating log and each player's relationship and recent memories under `garrysmod/data/adava_ai/`. These files survive map changes and addon updates. [Data and retention](docs/INSTALL.md#server-data)
 
+## Autonomous activity
+
+With the worker running, the server checks local routes and shows Ollama the available destinations and up to three visible physics props. Kleiner chooses where to walk, whether to stay put, or which prop to study. Use `adava_ai_debug 1` to see the action in the server console. The worker's perception events include destination IDs and the corresponding distances.
+
+Try "Please idle here for NPC test, Kleiner." to hold the current spot. Say "Kleiner, resume." or enter `adava_ai_stop` to release him. The server keeps him in place until released or the requesting player dies or disconnects.
+
 ## Components
 
 - [adava_ai_core](adava_ai_core) provides a standalone NPC registry, instance management, movement, perception and diagnostics.

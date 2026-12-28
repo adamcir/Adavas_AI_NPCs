@@ -17,7 +17,7 @@ local senses = {}
 AdavaAI.Senses = senses
 
 local function scan(ent, radius)
-    local visitor, prop, playerDist, propDist
+    local visitor, playerDist
     local pos = ent:GetPos()
     for _, target in ipairs(player.GetHumans()) do
         local d = pos:DistToSqr(target:GetPos())
@@ -26,35 +26,40 @@ local function scan(ent, radius)
         end
     end
     -- Limit traces even on prop-heavy sandbox maps.
-    local checked = 0
+    local props = {}
     local range = math.min(radius, 420)
     for _, target in ipairs(ents.FindInSphere(pos, range)) do
-        if target:GetClass() == "prop_physics" then
-            local d = pos:DistToSqr(target:GetPos())
-            if not propDist or d < propDist then
-                checked = checked + 1
-                if visible(ent, target, range) then prop, propDist = target, d end
-                if checked >= 16 then break end
-            end
-        end
+        if target:GetClass() == "prop_physics" then props[#props + 1] = target end
     end
-    return visitor, prop
+    table.sort(props, function(a, b)
+        return pos:DistToSqr(a:GetPos()) < pos:DistToSqr(b:GetPos())
+    end)
+    local objects = {}
+    for i = 1, math.min(16, #props) do
+        if visible(ent, props[i], range) then objects[#objects + 1] = props[i] end
+        if #objects >= 3 then break end
+    end
+    return visitor, objects
 end
 
 function senses.Describe(ent, radius)
-    local visitor, prop = scan(ent, radius or AdavaAI.NPC.GetDefinition(npc.GetInstance(ent).id).perceptionRadius)
+    local visitor, objects = scan(ent, radius or AdavaAI.NPC.GetDefinition(npc.GetInstance(ent).id).perceptionRadius)
     local scene = { map = game.GetMap() }
     if visitor then
         scene.player = { distance = math.floor(ent:GetRangeTo(visitor)), moving = visitor:GetVelocity():Length() > 25 }
     end
-    if prop then
+    local descriptions = {}
+    for index, prop in ipairs(objects) do
         local model = string.GetFileFromFilename(prop:GetModel() or "unknown")
-        scene.object = {
+        descriptions[index] = {
+            action = index == 1 and "inspect" or ("inspect_" .. index),
             class = prop:GetClass(), model = model, distance = math.floor(ent:GetRangeTo(prop)),
             moving = prop:GetVelocity():Length() > 25, onFire = prop:IsOnFire()
         }
     end
-    return scene, visitor, prop
+    scene.object = descriptions[1]
+    if #objects > 1 then scene.objects = descriptions end
+    return scene, visitor, objects[1], objects
 end
 
 npc.RegisterBehavior("wander_observe", function(ent, def, memory)
@@ -62,10 +67,19 @@ npc.RegisterBehavior("wander_observe", function(ent, def, memory)
         memory.recover = nil
         return "recover_path"
     end
+    if memory.inspect then
+        local item = memory.inspect
+        memory.inspect, memory.attention = nil, nil
+        if visible(ent, item, def.perceptionRadius) then return "inspect", item end
+    end
     if memory.attention then
         local speaker = memory.attention
         memory.attention = nil
         if IsValid(speaker) and speaker:Alive() then return "listen", speaker end
+    end
+    if memory.hold then
+        if IsValid(memory.hold) and memory.hold:Alive() then return "idle" end
+        memory.hold = nil
     end
     if not navmesh.IsLoaded() then
         if not warned then
@@ -79,14 +93,15 @@ npc.RegisterBehavior("wander_observe", function(ent, def, memory)
         memory.leader = nil
         leader = nil
     end
-    local scene, visitor, prop = senses.Describe(ent, def.perceptionRadius)
-    local choice = AdavaAI.Decisions.Choose(ent, def, memory, visitor, prop, scene)
+    local scene, visitor, prop, objects = senses.Describe(ent, def.perceptionRadius)
     if leader and ent:GetRangeTo(leader) > 130 then return "follow", leader end
-    if choice == "inspect" and prop then return "observe", prop end
+    local choice, route = AdavaAI.Decisions.Choose(ent, def, memory, visitor, prop, scene, objects)
+    if choice == "move_to" and not leader then return "move_to", route end
+    if choice == "inspect" and IsValid(route) then return "inspect", route end
     if choice == "observe" and (visitor or prop) then return "observe", visitor or prop end
-    if choice and choice ~= "observe" and choice ~= "inspect" and (choice ~= "wander" or not leader) then
-        if choice ~= "wander" or navmesh.IsLoaded() then return choice end
-    end
+    if choice then return choice end
+
+    -- The following routine is only for a disabled or unavailable AI worker.
     if CurTime() >= (memory.nextObservation or 0) and (visitor or prop) then
         memory.nextObservation = CurTime() + def.cooldown + 2
         local target = visitor or prop
@@ -106,9 +121,12 @@ local function animate(ent, activity)
     ent:StartActivity(activity)
 end
 
-npc.RegisterAction("idle", function(ent)
+npc.RegisterAction("idle", function(ent, def, memory)
     animate(ent, ACT_IDLE)
-    coroutine.wait(math.Rand(1, 2))
+    local deadline = CurTime() + 1
+    repeat
+        coroutine.yield()
+    until CurTime() >= deadline or memory.decision or memory.attention
     return "success"
 end)
 
@@ -119,7 +137,7 @@ local function face(ent, pos, duration, target, radius)
     while CurTime() < deadline do
         if target and CurTime() >= nextCheck then
             if not visible(ent, target, radius) then return "cancelled" end
-            pos = target:GetPos()
+            pos = target:WorldSpaceCenter()
             nextCheck = CurTime() + 0.25
         end
         ent.loco:FaceTowards(pos)
@@ -131,6 +149,11 @@ end
 npc.RegisterAction("look_around", function(ent)
     local direction = Angle(0, ent:GetAngles().y + math.random(-115, 115), 0)
     return face(ent, ent:GetPos() + direction:Forward() * 100, 1)
+end)
+
+npc.RegisterAction("inspect", function(ent, def, memory, object)
+    if not IsValid(object) or object:GetClass() ~= "prop_physics" then return "cancelled" end
+    return face(ent, nil, 2 + 2 * (def.personality.curiosity or 0.5), object, def.perceptionRadius)
 end)
 
 npc.RegisterAction("observe", function(ent, def, memory, target)
@@ -189,36 +212,52 @@ npc.RegisterAction("follow", function(ent, def, memory, ply)
     return "success"
 end)
 
-npc.RegisterAction("wander", function(ent, def, memory)
-    local direction = Angle(0, math.random(0, 359), 0):Forward()
-    local goal = ent:GetPos() + direction * math.Rand(0.35, 1) * def.wanderRadius
-    local area = navmesh.GetNearestNavArea(goal, false, 128, true, true)
-    if not IsValid(area) or area:IsUnderwater() then return failed(ent, memory) end
-    goal = area:GetClosestPointOnArea(goal)
-    local path = Path("Follow")
-    path:SetMinLookAheadDistance(80)
-    path:SetGoalTolerance(24)
-    path:Compute(ent, goal)
-    if not path:IsValid() or path:GetLength() > def.wanderRadius * 2 then
+local function walk(ent, def, memory, route)
+    local goal = route.pos
+    local function blocked()
+        memory.blockedGoal = goal
+        memory.blockedUntil = CurTime() + 15
         return failed(ent, memory)
     end
+    local path = AdavaAI.Routes.Plan(ent, def, goal)
+    if not path then return blocked() end
     ent.loco:SetDesiredSpeed(def.walkSpeed)
     animate(ent, ACT_WALK)
     local deadline = CurTime() + math.min(10, path:GetLength() / def.walkSpeed + 3)
     while path:IsValid() do
-        if memory.attention or memory.leader then
+        if memory.attention or memory.leader or memory.hold or
+            (route.target and (not IsValid(route.target) or route.target:GetPos():DistToSqr(route.origin) > 96^2
+                or (route.id:find("prop") and route.target:IsOnFire()))) then
             path:Invalidate()
             animate(ent, ACT_IDLE)
             return "cancelled"
         end
         if ent.loco:IsStuck() or CurTime() > deadline then
             path:Invalidate()
-            return failed(ent, memory)
+            return blocked()
         end
         path:Update(ent)
         coroutine.yield()
     end
-    if ent:GetRangeTo(goal) > 48 then return failed(ent, memory) end
+    if ent:GetRangeTo(goal) > 48 then return blocked() end
     animate(ent, ACT_IDLE)
+    if IsValid(route.target) and not memory.attention then
+        face(ent, route.target:GetPos(), 1)
+    end
     return "success"
+end
+
+npc.RegisterAction("move_to", function(ent, def, memory, route)
+    local result = walk(ent, def, memory, route)
+    memory.lastOutcome = { destination = route.id, result = result }
+    AdavaAI.Decisions.Complete(route, result)
+    return result
+end)
+
+npc.RegisterAction("wander", function(ent, def, memory)
+    local direction = Angle(0, math.random(0, 359), 0):Forward()
+    local goal = ent:GetPos() + direction * math.Rand(0.35, 1) * def.wanderRadius
+    local area = navmesh.GetNearestNavArea(goal, false, 128, true, true)
+    if not IsValid(area) or area:IsUnderwater() then return failed(ent, memory) end
+    return walk(ent, def, memory, { pos = area:GetClosestPointOnArea(goal) })
 end)

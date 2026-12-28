@@ -137,6 +137,43 @@ class DecisionTests(unittest.TestCase):
         generate.assert_called_once()
 
     @patch.object(ai, "generate")
+    def test_stay_and_resume_use_real_intents(self, generate):
+        for command, intent in [("Please Idle here for NPC test, kleiner.", "stay"),
+                                ("Kleinere, pokračuj.", "resume"),
+                                ("Kleiner, please wait here.", "stay")]:
+            with self.subTest(command=command):
+                self.set_chat(command)
+                self.message["payload"]["characters"] = {"Dr. Kleiner": {"profile": {"role": "Scientist"}}}
+                generate.return_value = {"response": json.dumps({"speech": "Understood.", "intent": intent})}
+                self.assertEqual(self.send()["payload"]["intent"], intent)
+                self.assertEqual(generate.call_args.args[0]["format"]["properties"]["intent"]["enum"], [intent])
+        self.assertIsNone(ai.movement_request("Please don't stay here."))
+
+    @patch.object(ai, "generate")
+    def test_only_offered_destinations_can_be_selected(self, generate):
+        scene = self.message["payload"]
+        scene.update(target="none", destinations=[{"id": "go_left", "pathLength": 235}])
+        generate.return_value = {"response": '{"action":"go_left","speech":""}'}
+        self.assertEqual(self.send()["payload"]["action"], "go_left")
+        actions = generate.call_args.args[0]["format"]["properties"]["action"]["enum"]
+        self.assertIn("idle", actions)
+        self.assertNotIn("wander", actions)
+        self.assertNotIn("go_right", actions)
+        scene.pop("destinations")
+        self.assertIn("error", self.send()["payload"])
+        generate.return_value = {"response": '{"action":"idle","speech":""}'}
+        self.assertEqual(self.send()["payload"]["action"], "idle")
+
+    @patch.object(ai, "generate")
+    def test_ai_can_choose_a_specific_visible_object(self, generate):
+        scene = self.message["payload"]
+        scene["objects"] = [{"action": "inspect"}, {"action": "inspect_2", "moving": True}]
+        generate.return_value = {"response": '{"action":"inspect_2","speech":""}'}
+        self.assertEqual(self.send()["payload"]["action"], "inspect_2")
+        scene["objects"].pop()
+        self.assertIn("error", self.send()["payload"])
+
+    @patch.object(ai, "generate")
     def test_decision(self, generate):
         choice = {"action": "observe", "speech": "Good morning!"}
         generate.return_value = {"response": json.dumps(choice)}
