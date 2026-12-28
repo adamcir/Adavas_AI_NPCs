@@ -7,7 +7,17 @@
 
 Set `adava_ai_debug 1` on the server for state logs and labels above bots. Use `adava_ai_debug 0` to disable them. The default `adava_ai_limit 16` caps the total number of bots and accepts values from 1 to 128. Bots idle on maps without navigation data.
 
-## Optional bridge probe
+## Local AI with Ollama
+
+Install Python 3.10+ and Ollama on the GMod server. Run `ollama pull llama3.2` once if the model is missing. Run the updated installer to save the game path in tools/gamepath.txt, then double-click `tools/start_ai.bat`. Keep one worker open per game folder. To select a different local model that supports structured JSON, run `tools\start_ai.bat qwen3:8b`. For manual installations run `python bridge/server.py --game "D:\SteamLibrary\steamapps\common\GarrysMod" --model llama3.2` with Ollama running.
+
+Wait for the worker to print the mailbox path. Spawn a bot and check `adava_ai_status`. With `adava_ai_debug 1`, the server logs each applied model decision as `[AdavaAI] Ollama`. A visible player may receive a short line in chat. Stop the worker with Ctrl+C. Set `adava_ai_enabled 0` on the server to disable requests, or `adava_ai_enabled 1` to resume.
+
+The worker reads only game-generated scene summaries from `garrysmod/data/adava_ai/request.json` and publishes `response.json` in the same directory. It contacts Ollama on 127.0.0.1:11434. This mode works without LuaSocket or special launch flags.
+
+## Legacy TCP probe (separate diagnostic)
+
+Skip this diagnostic on installations where socket.core crashes the game. The AI worker uses the file mailbox independently.
 
 Run `python bridge/server.py` from the project root on the server machine with Python 3.10+. Run `adava_ai_probe` in the server console or as a superadmin. Check the server console for the result. Stop the service with Ctrl+C.
 

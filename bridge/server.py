@@ -1,8 +1,10 @@
-"""Local protocol v1 connectivity probe. Run with Python 3.10+."""
+"""GMod AI worker or standalone protocol v1 connectivity probe."""
+import argparse
 import asyncio
 import json
 import struct
 import time
+from pathlib import Path
 
 MAX_FRAME = 4096
 
@@ -46,4 +48,15 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--game", type=Path, help="GMod folder for local AI decisions")
+    parser.add_argument("--model", default="llama3.2")
+    args = parser.parse_args()
+    try:
+        if args.game:
+            from ai import run
+            run(args.game, args.model)
+        else:
+            asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

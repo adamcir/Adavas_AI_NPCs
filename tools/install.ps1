@@ -41,5 +41,6 @@ foreach ($addon in $addons) {
     if ($LASTEXITCODE -ge 8) { throw "Copy failed: $addon ($LASTEXITCODE)" }
     Write-Host "Installed $target"
 }
-Write-Host 'Restart the map and run adava_kleiner_spawn in the game console.'
+Set-Content -LiteralPath "$PSScriptRoot\gamepath.txt" -Value $GamePath -Encoding Unicode
+Write-Host 'For local AI, run tools\start_ai.bat. Restart the map and run adava_kleiner_spawn.'
 exit 0

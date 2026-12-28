@@ -36,4 +36,10 @@ On the server call `local ent, err = AdavaAI.NPC.Spawn("my_alyx", pos, ang, ply)
 - On the server, `RegisterBehavior(id, function(ent, def, memory) ... end)` registers a planner returning an action name and optional target. Register it before the NPC type. `RegisterAction(id, function(ent, def, memory, target) ... end)` registers an action running inside the NextBot coroutine. Enforce a timeout, yield with coroutine.yield() and return success, failed or cancelled. Both registration methods return true or nil and an error. Treat the instance definition as read-only.
 - Server hooks receive the entity first. Additional arguments are the type ID for `AdavaAINPCSpawned` and `AdavaAINPCRemoved`, previous and current states for `AdavaAINPCStateChanged`, action name for `AdavaAIActionStarted` and action name plus result for `AdavaAIActionFinished`.
 
+## Local decisions
+
+The default wander_observe planner sends the character name, traits, current activity, previous AI choice, target category and distance to the local worker. One request can run at a time per server. The game keeps planning offline during inference and checks the same visible target again before applying a decision. A timed-out request expires after 20 seconds. Completed decisions expire after six seconds. Navigation and stuck recovery take priority.
+
+The allowed choices are idle, look_around, wander and observe. Only the observed player can receive a speech line, limited to 140 printable ASCII characters every 18 seconds per bot. Model text is displayed through ChatPrint. Custom actions remain under Lua control.
+
 Reload the map after editing registrations. Running the loader again preserves the active registry.

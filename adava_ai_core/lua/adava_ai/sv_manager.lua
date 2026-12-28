@@ -103,7 +103,7 @@ function npc.Step(ent)
 end
 
 concommand.Add("adava_ai_status", function(ply)
-    local msg = "AdavaAI v1 | offline | NPC: " .. table.Count(instances) ..
+    local msg = "AdavaAI v1 | " .. AdavaAI.Decisions.Status() .. " | NPC: " .. table.Count(instances) ..
         " | types: " .. table.concat(table.GetKeys(npc.ListDefinitions()), ", ") ..
         " | nav: " .. navmesh.GetNavAreaCount() .. " | " .. jit.arch
     if IsValid(ply) then ply:PrintMessage(HUD_PRINTCONSOLE, msg) else print(msg) end

@@ -42,13 +42,17 @@ npc.RegisterBehavior("wander_observe", function(ent, def, memory)
         end
         return "idle"
     end
-    if CurTime() >= (memory.nextObservation or 0) then
-        local target = perceive(ent, def.perceptionRadius)
-        if target then
-            memory.nextObservation = CurTime() + def.cooldown + 2
-            memory.lastSeen = target:GetPos()
-            return "observe", target
-        end
+    local canObserve = CurTime() >= (memory.nextObservation or 0)
+    local target
+    if canObserve or (memory.decision and memory.decision.target) then
+        target = perceive(ent, def.perceptionRadius)
+    end
+    local choice = AdavaAI.Decisions.Choose(ent, def, memory, target)
+    if choice and choice ~= "observe" then return choice end
+    if target and canObserve then
+        memory.nextObservation = CurTime() + def.cooldown + 2
+        memory.lastSeen = target:GetPos()
+        return "observe", target
     end
     memory.phase = ((memory.phase or 0) % 3) + 1
     return ({ "idle", "look_around", "wander" })[memory.phase]
