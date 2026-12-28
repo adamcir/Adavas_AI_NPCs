@@ -1,0 +1,17 @@
+# MVP verification
+
+## Checks completed outside GMod
+
+- Installed and updated both addons in a temporary Windows library with spaces in its path. Tested both game directory levels and compared copied Lua files byte for byte.
+- Compiled all Lua sources with LuaJIT 2.1. Simulated both addon load orders, repeated loading, duplicate IDs, negative speed, definition copy isolation, spawn limits, missing navmesh and removal with a stubbed game API.
+- Tested the Python TCP server over loopback with a split header, valid hello, malformed JSON and an oversized frame.
+
+## Manual GMod checks still pending
+
+Restart the map after each change to the addon set.
+
+1. With core alone, check for an empty registry via `adava_ai_status`. With the demo alone, expect one missing dependency warning.
+2. With both addons on gm_construct with navigation data, enable `adava_ai_debug 1` and run `adava_kleiner_spawn` twice. Check the model, walking animation and transitions between idle, look_around and wander. Move into view and hide behind a wall to check that observe ends.
+3. Block the route with a prop and verify recovery and replanning. On a map without navigation data, expect idle and one warning per map.
+4. Use Undo while walking and verify that `adava_ai_status` reports one fewer bot. Check the limit and test multiplayer permissions as a regular player.
+5. Run `adava_ai_probe` with the bridge running, stopped and with LuaSocket absent. Check that bots keep moving. Verify client overlays and server logs on listen and dedicated servers.
