@@ -217,6 +217,28 @@ class DecisionTests(unittest.TestCase):
         self.assertIn("I/me/my/mine", request["system"])
         self.assertIn("the player", dialogue["perspective"]["player_message"])
 
+    @patch.object(ai, "generate")
+    def test_direct_witness_answers(self, generate):
+        self.set_chat("Marina, did you see me die?")
+        scene = self.message["payload"]
+        name = "Marina Ida"
+        scene["listeners"] = [name]
+        env = {"recentEvents": [{"kind": "player_death", "subject": "you", "secondsAgo": 3}]}
+        scene["characters"] = {name: {"environment": env}}
+        self.assertIn("saw you die", self.send()["payload"]["speech"])
+        env["recentEvents"][0]["subject"] = "player"
+        self.assertIn("couldn't tell", self.send()["payload"]["speech"])
+        env["recentEvents"] = [{"kind": "gunfire"}]
+        scene["message"] = "Marina, who fired the shots?"
+        self.assertIn("couldn't tell", self.send()["payload"]["speech"])
+        scene["message"] = "Marina, what just happened?"
+        env["recentEvents"] = [{"kind": "witnessed_injury", "subject": "NPC"}]
+        self.assertEqual(self.send()["payload"]["speech"], "I saw an NPC get hurt.")
+        env["recentEvents"] = []
+        scene["message"] = "Marina, did you see me die?"
+        self.assertIn("didn't see", self.send()["payload"]["speech"])
+        generate.assert_not_called()
+
     def test_verified_location_and_damage(self):
         recall = [{"name": "Lab", "here": True}, {"kind": "hurt", "location": "Lab", "other": "you"}]
         self.assertIn("Lab", ai.recall_answer("What is this place called?", recall))
@@ -265,6 +287,19 @@ class DecisionTests(unittest.TestCase):
         self.assertIsNone(ai.arithmetic_fact("What is 4 + 8 * 2?"))
         self.assertEqual(ai.arithmetic_fact("What is 5 / 0?"), "Division by zero is undefined.")
         self.assertEqual(generate.call_args.args[0]["format"]["properties"]["intent"]["enum"], ["talk"])
+
+    @patch.object(ai, "generate")
+    def test_emergency_prevents_duplicate_invitations(self, generate):
+        scene = self.message["payload"]
+        scene.update(emergency=True, canInvite=True, lastSpeech="Someone just died!",
+                     recentEvents=[{"kind": "player_death", "subject": "player", "secondsAgo": 2}])
+        generate.return_value = {"response": '{"action":"observe","speech":"Come here!"}'}
+        self.assertEqual(self.send()["payload"], {"action": "observe", "speech": ""})
+        request = generate.call_args.args[0]
+        self.assertNotIn("invite", request["format"]["properties"]["action"]["enum"])
+        self.assertEqual(json.loads(request["prompt"])["recentEvents"], scene["recentEvents"])
+        generate.return_value = {"response": '{"action":"invite","speech":"Hello!"}'}
+        self.assertIn("error", self.send()["payload"])
 
     @patch.object(ai, "generate")
     def test_switch_listener(self, generate):

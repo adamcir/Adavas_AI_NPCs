@@ -151,11 +151,13 @@ function decisions.Choose(ent, def, memory, visitor, prop, scene, objects)
     scene.current = ent:GetNWString("AdavaState")
     scene.previous = memory.previousChoice
     scene.target = visitor and "player" or (prop and "prop" or "none")
-    scene.canInvite = visitor and trust > -15 and not memory.leader and not chat.InConversation(visitor)
+    local urgent = now < (memory.emergencyUntil or 0)
+    scene.canInvite = visitor and not urgent and trust > -15 and not memory.leader and not chat.InConversation(visitor)
         and now >= (memory.nextSpeech or 0) and scene.player.distance >= (trust >= 20 and 120 or 150) or false
     if scene.canInvite and prop and memory.lastDiscovery ~= prop and not scene.object.onFire then
         scene.discovery = true
     end
+    scene.emergency = urgent
     scene.lastSpeech = memory.lastSpeech
     scene.lastOutcome = memory.lastOutcome
     scene.navigation = navmesh.IsLoaded()

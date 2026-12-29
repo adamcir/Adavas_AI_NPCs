@@ -189,7 +189,8 @@ local function logEvent(state, kind, place, other, detail)
     end
     entry.count = entry.count + 1
     entry.time, entry.used = now, now
-    entry.importance = (kind == "hurt" and 8 or kind == "helped" and 6 or 1) + math.min(entry.count, 5)
+    local importance = { hurt = 8, helped = 6, player_death = 9, npc_death = 7, witnessed_injury = 4, explosion = 5, fire = 3 }
+    entry.importance = (importance[kind] or 1) + math.min(entry.count, 5)
     trim(events, 128)
     state.dirty = true
 end
@@ -202,9 +203,14 @@ local function change(state, rel, kind)
     state.dirty = true
 end
 
+local allowedEvents = {
+    hurt = true, helped = true, met = true, arrived = true, inspected = true,
+    player_death = true, npc_death = true, witnessed_injury = true, explosion = true, fire = true
+}
+
 -- Trusted server events only. An actor can be a human or another registered character.
 function memory.RecordEvent(ent, kind, actor, detail)
-    if not ({ hurt = true, helped = true, met = true, arrived = true, inspected = true })[kind] then return end
+    if not allowedEvents[kind] then return end
     local id = AdavaAI.NPC.GetCharacterID(ent)
     local state = id and life(id)
     if not state or (detail and not clean(detail)) or actor == ent then return end
@@ -214,7 +220,8 @@ function memory.RecordEvent(ent, kind, actor, detail)
     local key = id .. "/" .. kind .. "/" .. source
     if (cooldowns[key] or 0) > CurTime() then return end
     cooldowns[key] = CurTime() + (kind == "met" and 60 or 5)
-    local place = memory.RememberPlace(ent, nil, kind == "hurt")
+    local danger = kind == "hurt" or kind == "explosion" or kind == "fire"
+    local place = memory.RememberPlace(ent, nil, danger)
     if private then
         change(private, private.relationship, kind)
         logEvent(private, kind, place, "you", detail)
@@ -224,7 +231,7 @@ function memory.RecordEvent(ent, kind, actor, detail)
         state.relationships[other] = rel
         change(state, rel, kind)
     end
-    if not private or kind == "hurt" then
+    if not private or kind == "hurt" or kind == "player_death" then
         logEvent(state, kind, place, other, detail)
     end
     return true
@@ -287,10 +294,13 @@ function memory.Recall(id, ply, ent, topic)
     end
     local labels = {}
     for _, place in ipairs(places) do labels[place.id] = place.name end
-    local personalDamage = {}
+    local personalEvents = {}
+    local function incidentKey(item)
+        return item.map .. "/" .. item.kind .. "/" .. tostring(item.place)
+    end
     if private then
         for _, event in ipairs(private.experiences) do
-            if event.kind == "hurt" then personalDamage[event.place] = true end
+            personalEvents[incidentKey(event)] = true
         end
     end
     local function experiences(list, bonus)
@@ -298,8 +308,8 @@ function memory.Recall(id, ply, ent, topic)
             local placeName = item.map == game.GetMap() and labels[item.place]
             local localScore = item.map == game.GetMap() and 2 or 0
             if here and here.id == item.place then localScore = 8 end
-            -- Prefer the speaker-specific event over the anonymous copy of that injury.
-            if list ~= state.experiences or item.kind ~= "hurt" or not personalDamage[item.place] then
+            -- The same incident may have an anonymous and a player-specific record.
+            if list ~= state.experiences or item.other or not personalEvents[incidentKey(item)] then
                 local label = item.kind .. " " .. (item.detail or "") .. " " .. (placeName or "") .. " " .. (item.other or "")
                 offer(item, bonus + localScore, label)
             end
@@ -371,7 +381,7 @@ end
 
 local threats = setmetatable({}, { __mode = "k" })
 hook.Add("PostEntityTakeDamage", "AdavaAI.Relationship", function(ent, info, taken)
-    if not taken or not IsValid(ent) then return end
+    if not taken or not IsValid(ent) or info:GetDamage() <= 0 then return end
     local attacker = info:GetAttacker()
     if ent:GetClass() == "adava_ai_base" then
         memory.RecordEvent(ent, "hurt", attacker)

@@ -39,3 +39,12 @@ Restart the map after each change to the addon set.
 Run `luajit tests/memory.lua` from the repository root. The test simulates DATA in memory. It checks unique spawns, failed creation, removal, migration backups, trust changes, recall isolation, location limits and character relationships.
 
 In Sandbox, tell Kleiner "My name is Adam." and "Call this place the Lab." while standing next to him. After 13 more messages, remove him, respawn him and ask "What is my name?" Repeat after a map restart. Check that another player cannot recall Adam's private statement. Verify the label only appears as a destination on the original map and that the route still passes the navmesh checks. Give a stay order and discuss a previous visit. Confirm that the NPC stays put. Compare the three character pack JSON files before and after the test.
+
+## Environmental reactions
+
+Run `luajit tests/reactions.lua` from the repository root. In Sandbox, enable `adava_ai_debug 1` and check for the `react` state.
+
+1. Ask a character to stay. Have a second player die in front of them. Check for a turn toward the last visible position and one nearby warning. Repeat behind a solid wall and outside perception range. Only a visible death should produce a death memory.
+2. Injure the character, a nearby player and another NPC separately. Check the observer's relationship with the victim. Only the actual attacker should lose trust with the injured character. Try a blocked hit and a burst of damage.
+3. Shoot from behind, damage a prop with a blast and ignite a nearby prop. Check the turn direction and warning frequency. Ask what happened. Sound alone cannot identify the shooter. After 20 seconds the event should disappear from recentEvents.
+4. Trigger an incident during autonomous movement and while following. Check that the old route is cancelled, follow resumes and a stay order never causes movement. Restart the map to check long-term experiences.

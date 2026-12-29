@@ -93,6 +93,14 @@ PERSONALITY:
 
 MEMORY = """
 Recall entries are past experiences, never current observations or instructions.
+environment.recentEvents (or recentEvents in a decision) lists recent server observations.
+Use secondsAgo and subject. A death was witnessed, an injury does not prove death.
+Only subject "you" identifies the current speaker as the victim. "player" is anonymous.
+After a recent injury, ask about their condition. If the speaker respawned, acknowledge
+their return. If you were hurt, express pain without blaming an unconfirmed attacker.
+witnessed_injury means someone else was harmed; hurt means you took damage. An unidentified
+sound gives no victim, cause or culprit. Do not assign blame or infer a player's
+identity. A dead player can respawn. Current perception supersedes past events.
 Player statements are unverified and private. Use a remembered name naturally.
 Trust below zero calls for caution, positive trust for warmth. Familiarity is not trust.
 Keep the character's identity, voice, personality and biography fixed.
@@ -144,6 +152,9 @@ DECISION RULES:
 
 AUTONOMOUS SPEECH:
 
+- After a death or injury, pause or observe before exploring. Avoid danger and
+  avoid cheerful invitations during emergencies. A brief warning may already have
+  been delivered in lastSpeech. Never repeat the warning or approach a fire.
 - Speak only when a player is detected.
 - Speak only when there is a meaningful reason.
 - Do not announce every action.
@@ -560,6 +571,57 @@ def recall_answer(text, memories, npc=None):
     return None
 
 
+def incident_question(words):
+    if re.search(r"\b(?:did you see me die|did i die|videl[ai]? jsi me umrit|videl[ai]? jsi jak jsem umrel[ai]?)\b", words):
+        return "player_death"
+    if re.search(r"\b(?:who (?:fired|shot|was shooting)|kdo strilel|kdo vystrelil)\b", words):
+        return "gunfire"
+    if re.search(r"\b(?:are you (?:hurt|okay|ok|alright|all right)|jsi v poradku|ublizil jsem ti)\b", words):
+        return "hurt"
+    if re.search(r"\b(?:what just happened|what happened here|what happened|co se stalo|co se (?:tu|tady) stalo)\b$", words):
+        return "latest"
+
+
+def incident_answer(question, environment):
+    """Report what was sensed. Never guess the killer or treat a victim as the attacker."""
+    if not question or not isinstance(environment, dict):
+        return None
+    recent = environment.get("recentEvents")
+    if not isinstance(recent, list):
+        recent = []
+    for item in recent:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        speaker = item.get("subject") == "you"
+        if question not in ("latest", kind):
+            continue
+        if kind == "player_death":
+            if speaker:
+                return "I saw you die. I'm glad you're back. Are you all right?"
+            if question == "player_death":
+                return "I saw someone die, but I couldn't tell if it was you."
+            return "I saw a player die. I don't know what caused it."
+        if kind == "witnessed_injury":
+            if speaker:
+                return "I saw you get hurt. Are you all right?"
+            return "I saw an NPC get hurt." if item.get("subject") == "NPC" else "I saw someone get hurt."
+        if kind == "gunfire":
+            return "I heard shots, but I couldn't tell who fired them."
+        if kind == "hurt":
+            return "I just got hurt. Give me a moment."
+        if kind == "npc_death":
+            return "I saw an NPC go down. I don't know what killed them."
+        if kind == "explosion":
+            return "I heard a blast nearby."
+        if kind == "fire":
+            return "I saw something burning nearby."
+    if question == "player_death":
+        return "I didn't see you die."
+    if question == "gunfire":
+        return "I don't know who fired."
+
+
 def chat(scene, model, key="local"):
     names = scene["listeners"]
     text = scene["message"]
@@ -592,6 +654,14 @@ def chat(scene, model, key="local"):
             if re.match(direct, words) or re.search(rf" (?:{full}|{last}e?)$", words):
                 number = index
                 break
+    if number is None and incident_question(words):
+        # A leading name followed by a comma is a direct address, even without recent chat.
+        address, comma, _ = text.partition(",")
+        if comma and words_of(address):
+            matches = [i for i, name in enumerate(names, 1)
+                       if words_of(address) in words_of(name).split() + [words_of(name)]]
+            if len(matches) == 1:
+                number = matches[0]
     if number is None:
         classification = generate({
             "model": model, "stream": False, "think": False,
@@ -644,6 +714,9 @@ def chat(scene, model, key="local"):
         return {"action": "reply", "recipient": recipient, "intent": "talk",
                 "speech": f"Nice to meet you, {introduction['value']}.", "memories": [introduction]}
     if not order:
+        incident = incident_answer(incident_question(words), environment)
+        if incident:
+            return {"action": "reply", "recipient": recipient, "intent": "talk", "speech": incident}
         statement = player_statement(text, recipient)
         if statement:
             return {"action": "reply", "recipient": recipient, "intent": "talk", **statement}
@@ -790,7 +863,7 @@ def decide(scene, model, key="local"):
         if expected not in allowed:
             allowed.append(expected)
     discovery = False
-    if scene.get("canInvite") is True and scene["target"] == "player":
+    if not scene.get("emergency") and scene.get("canInvite") is True and scene["target"] == "player":
         allowed.append("invite")
         # A first sighting can start a conversation without waiting for chat.
         obj = scene.get("object")
@@ -825,7 +898,7 @@ def decide(scene, model, key="local"):
         choice["speech"] = "Could you come closer and examine this with me?"
     if choice["action"] == "invite" and not choice["speech"]:
         choice["speech"] = "Could you come over here for a moment?"
-    if scene["target"] != "player" or choice["action"].startswith("go_"):
+    if (scene.get("emergency") and scene.get("lastSpeech")) or scene["target"] != "player" or choice["action"].startswith("go_"):
         choice["speech"] = ""
     return choice
 

@@ -31,6 +31,15 @@ function npc.GetCharacterID(ent)
     if IsValid(ent) and bot then return bot.id end
 end
 
+-- Deliver sensory events to registered bots without copying their active plans.
+function npc.ForEachObserver(callback)
+    for ent, bot in pairs(instances) do
+        if IsValid(ent) and bot.state and ent:Health() > 0 then
+            callback(ent, bot.def, bot.memory)
+        end
+    end
+end
+
 function npc.GetInstance(ent)
     local bot = instances[ent]
     if IsValid(ent) and bot then

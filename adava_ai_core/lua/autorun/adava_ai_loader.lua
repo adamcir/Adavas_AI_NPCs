@@ -15,6 +15,7 @@ if SERVER then
     include("adava_ai/sv_routes.lua")
     include("adava_ai/sv_decisions.lua")
     include("adava_ai/sv_behavior.lua")
+    include("adava_ai/sv_reactions.lua")
     include("adava_ai/sv_characters.lua")
     include("adava_ai/sv_transport.lua")
 else

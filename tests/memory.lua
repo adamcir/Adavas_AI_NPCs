@@ -151,9 +151,24 @@ a.pos=pos
 local before = mem.Context("a",p).relationship.trust
 local enemy = { GetClass=function() return "npc_zombie" end, IsNPC=function() return true end, IsPlayer=function() return false end }
 a.GetClass=function() return "adava_ai_base" end
-hooks.PostEntityTakeDamage(a,{GetAttacker=function() return enemy end},true)
-hooks.PostEntityTakeDamage(enemy,{GetAttacker=function() return p end},true)
+hooks.PostEntityTakeDamage(a,{GetDamage=function() return 1 end,GetAttacker=function() return enemy end},true)
+hooks.PostEntityTakeDamage(enemy,{GetDamage=function() return 1 end,GetAttacker=function() return p end},true)
 assert(mem.Context("a",p).relationship.trust==before+5)
+-- Witnessing a death is not aggression. A bystander gets only an anonymous recollection.
+assert(mem.RecordEvent(a,"player_death",p,"player"))
+assert(mem.Context("a",p).relationship.trust==before+5)
+hooks.ShutDown()
+mem=reload()
+for _,speaker in ipairs({p,q}) do
+    local found=false
+    for _,event in ipairs(mem.Recall("a",speaker,a,"player_death")) do
+        if event.kind=="player_death" then
+            assert((event.other=="you") == (speaker==p))
+            found=true
+        end
+    end
+    assert(found)
+end
 files[path]="bad"
 mem=reload()
 assert(not mem.Context("a",p))

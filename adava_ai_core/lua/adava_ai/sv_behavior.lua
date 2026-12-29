@@ -6,8 +6,8 @@ local propClasses = {
     prop_dynamic = true, prop_dynamic_override = true
 }
 
-local function visible(ent, target, radius)
-    if not IsValid(target) or (target:IsPlayer() and not target:Alive()) then return false end
+local function visible(ent, target, radius, dying)
+    if not IsValid(target) or (not dying and target:IsPlayer() and not target:Alive()) then return false end
     local offset = target:WorldSpaceCenter() - ent:EyePos()
     if offset:LengthSqr() > radius * radius or ent:GetForward():Dot(offset:GetNormalized()) < 0.25 then
         return false
@@ -28,6 +28,7 @@ end
 
 local senses = {}
 AdavaAI.Senses = senses
+senses.Visible = visible
 
 local function scan(ent, radius)
     local visitor, playerDist
@@ -55,11 +56,13 @@ local function scan(ent, radius)
     return visitor, objects
 end
 
-function senses.Describe(ent, radius)
+function senses.Describe(ent, radius, speaker)
     local visitor, objects = scan(ent, radius or AdavaAI.NPC.GetDefinition(npc.GetInstance(ent).id).perceptionRadius)
-    local scene = { map = game.GetMap() }
+    local scene = { map = game.GetMap(), recentEvents = AdavaAI.Reactions.Recent(ent, speaker or visitor) }
     if visitor then
         scene.player = { distance = math.floor(ent:GetRangeTo(visitor)), moving = visitor:GetVelocity():Length() > 25 }
+        scene.player.hurt = visitor:Health() < visitor:GetMaxHealth()
+        scene.player.onFire = visitor:IsOnFire()
     end
     local descriptions, best = {}, -math.huge
     for index, prop in ipairs(objects) do
@@ -82,6 +85,8 @@ function senses.Describe(ent, radius)
 end
 
 npc.RegisterBehavior("wander_observe", function(ent, def, memory)
+    local reaction = AdavaAI.Reactions.Take(ent, def, memory)
+    if reaction then return "react", reaction end
     if memory.recover then
         memory.recover = nil
         return "recover_path"
@@ -183,15 +188,16 @@ npc.RegisterAction("idle", function(ent, def, memory)
     local deadline = CurTime() + 1
     repeat
         coroutine.yield()
-    until CurTime() >= deadline or memory.decision or memory.attention
+    until CurTime() >= deadline or memory.decision or memory.attention or memory.alert
     return "success"
 end)
 
-local function face(ent, pos, duration, target, radius)
+local function face(ent, pos, duration, target, radius, memory)
     animate(ent, ACT_IDLE)
     local deadline = CurTime() + duration
     local nextCheck = CurTime()
     while CurTime() < deadline do
+        if memory and memory.alert then return "cancelled" end
         if target and CurTime() >= nextCheck then
             if not visible(ent, target, radius) then return "cancelled" end
             pos = target:WorldSpaceCenter()
@@ -203,14 +209,18 @@ local function face(ent, pos, duration, target, radius)
     return "success"
 end
 
-npc.RegisterAction("look_around", function(ent)
+npc.RegisterAction("react", function(ent, def, memory, reaction)
+    return face(ent, reaction.point, reaction.duration, nil, nil, memory)
+end)
+
+npc.RegisterAction("look_around", function(ent, def, memory)
     local direction = Angle(0, ent:GetAngles().y + math.random(-115, 115), 0)
-    return face(ent, ent:GetPos() + direction:Forward() * 100, 1)
+    return face(ent, ent:GetPos() + direction:Forward() * 100, 1, nil, nil, memory)
 end)
 
 npc.RegisterAction("inspect", function(ent, def, memory, object)
     if not IsValid(object) or not propClasses[object:GetClass()] then return "cancelled" end
-    local result = face(ent, nil, 2 + 2 * (def.personality.curiosity or 0.5), object, def.perceptionRadius)
+    local result = face(ent, nil, 2 + 2 * (def.personality.curiosity or 0.5), object, def.perceptionRadius, memory)
     if result == "success" and IsValid(object) then
         AdavaAI.Memory.RecordEvent(ent, "inspected", nil, string.GetFileFromFilename(object:GetModel() or "unknown"))
     end
@@ -218,7 +228,7 @@ npc.RegisterAction("inspect", function(ent, def, memory, object)
 end)
 
 npc.RegisterAction("observe", function(ent, def, memory, target)
-    return face(ent, nil, 1 + (def.personality.curiosity or 0.5), target, def.perceptionRadius)
+    return face(ent, nil, 1 + (def.personality.curiosity or 0.5), target, def.perceptionRadius, memory)
 end)
 
 npc.RegisterAction("recover_path", function(ent, def)
@@ -230,7 +240,7 @@ end)
 
 npc.RegisterAction("listen", function(ent, def, memory, target)
     if not IsValid(target) then return "cancelled" end
-    return face(ent, target:GetPos(), 1)
+    return face(ent, target:GetPos(), 1, nil, nil, memory)
 end)
 
 local function failed(ent, memory)
@@ -254,7 +264,7 @@ npc.RegisterAction("follow", function(ent, def, memory, ply)
     animate(ent, ACT_WALK)
     while CurTime() < deadline and memory.leader == ply and IsValid(ply) and ply:Alive() do
         local distance = ent:GetRangeTo(ply)
-        if distance < 110 or distance > 1600 or memory.attention then break end
+        if distance < 110 or distance > 1600 or memory.attention or memory.alert then break end
         if ent.loco:IsStuck() then return giveUp() end
         if CurTime() >= nextPlan and (not goal or goal:DistToSqr(ply:GetPos()) > 64 * 64) then
             goal = ply:GetPos()
@@ -286,7 +296,7 @@ local function walk(ent, def, memory, route)
     animate(ent, ACT_WALK)
     local deadline = CurTime() + math.min(10, path:GetLength() / def.walkSpeed + 3)
     while path:IsValid() do
-        if memory.attention or memory.leader or memory.hold or
+        if memory.alert or memory.attention or memory.leader or memory.hold or
             (route.target and (not IsValid(route.target) or route.target:GetPos():DistToSqr(route.origin) > 96^2
                 or (route.id:find("prop") and route.target:IsOnFire()))) then
             path:Invalidate()
@@ -304,7 +314,7 @@ local function walk(ent, def, memory, route)
     AdavaAI.Memory.RecordEvent(ent, "arrived")
     animate(ent, ACT_IDLE)
     if IsValid(route.target) and not memory.attention then
-        face(ent, route.target:GetPos(), 1)
+        face(ent, route.target:GetPos(), 1, nil, nil, memory)
     end
     return "success"
 end

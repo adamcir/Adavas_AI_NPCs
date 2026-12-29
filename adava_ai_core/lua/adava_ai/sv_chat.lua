@@ -33,9 +33,9 @@ hook.Add("PlayerDisconnected", "AdavaAI.Chat", function(ply)
     speakers[ply] = nil
 end)
 
-local function nearby(ply, ent)
+local function nearby(ply, ent, includeDead)
     local range = radius:GetInt()
-    return range > 0 and IsValid(ply) and ply:Alive() and IsValid(ent) and
+    return range > 0 and IsValid(ply) and (includeDead or ply:Alive()) and IsValid(ent) and
         ply:GetPos():DistToSqr(ent:GetPos()) <= range * range
 end
 
@@ -104,7 +104,7 @@ function chat.Next()
                 for _, name in ipairs(names) do
                     local bot = job.offered[name]
                     local context = AdavaAI.NPC.Character(bot, job.ent, job.text)
-                    context.environment = AdavaAI.Senses.Describe(bot)
+                    context.environment = AdavaAI.Senses.Describe(bot, nil, job.ent)
                     context.navigation = navmesh.IsLoaded()
                     scene.characters[name] = context
                 end
@@ -157,6 +157,20 @@ function chat.Receive(job, choice)
     speaker.quietUntil = speaker.untilTime
     chat.Send(ply, choice.recipient, speech)
     return "replied: " .. intent
+end
+
+-- Emergency warnings are audible to nearby witnesses, including a player who just died.
+-- Do not steal a conversation or turn a warning into a second player chat message.
+function chat.WarnNearby(ent, name, speech)
+    if not validSpeech(speech) then return false end
+    local sent = false
+    for _, ply in ipairs(player.GetHumans()) do
+        if nearby(ply, ent, true) then
+            chat.Send(ply, name, speech)
+            sent = true
+        end
+    end
+    return sent
 end
 
 -- A spontaneous line opens the same short follow-up window as a direct reply.
