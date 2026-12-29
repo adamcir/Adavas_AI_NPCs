@@ -122,6 +122,41 @@ class DecisionTests(unittest.TestCase):
             ai.process(self.folder, "test")
         self.assertEqual(json.loads(logs.records[0].getMessage())["delivered"]["speech"], speech)
 
+    def test_verified_location_and_damage(self):
+        recall = [{"name": "Lab", "here": True}, {"kind": "hurt", "location": "Lab", "other": "you"}]
+        self.assertIn("Lab", ai.recall_answer("What is this place called?", recall))
+        self.assertIn("you hurt me", ai.recall_answer("What happened in the Lab?", recall))
+        self.assertIsNone(ai.recall_answer("What happened at the beach?", recall))
+        self.assertIsNone(ai.recall_answer("What happened in the Lab?", []))
+        recall[1].pop("other")
+        self.assertNotIn("you", ai.recall_answer("What happened in the Lab?", recall))
+
+    def test_grounded_memory_candidates(self):
+        extract = ai.conversation_memories
+        self.assertEqual(extract("Kleinere, říkej mi Áda.", []), [{"kind": "name", "value": "Áda"}])
+        self.assertEqual(extract("Call this place the Lab!", []), [{"kind": "place", "value": "the Lab"}])
+        self.assertEqual(extract("My name is Adam.", [{"kind": "name", "value": "Ada"}]),
+                         [{"kind": "name", "value": "Adam"}])
+        self.assertEqual(extract("Do I like cats?", [{"kind": "interest", "value": "cats"}]), [])
+        self.assertEqual(extract("Hello", [{"kind": "name", "value": "Bob"},
+                                          {"kind": "personality", "value": "Hello"}]), [])
+
+    @patch.object(ai, "generate")
+    def test_recall_and_conversation_during_stay(self, generate):
+        self.set_chat("Kleiner, what is my name?")
+        context = {"holding": True, "recall": [{"kind": "name", "value": "Ada", "source": "player statement"}]}
+        self.message["payload"]["characters"] = {"Dr. Kleiner": context}
+        generate.return_value = {"response": '{"recipient":1}'}
+        self.assertIn("Ada", self.send()["payload"]["speech"])
+        self.message["payload"]["message"] = "Kleiner, I love cats."
+        generate.side_effect = [{"response": '{"recipient":1}'}, {"response": json.dumps({
+            "intent": "resume", "speech": "Good to know!", "memories": [{"kind": "name", "value": "Bob"}],
+        })}]
+        reply = self.send()["payload"]
+        self.assertEqual(reply["intent"], "talk")
+        self.assertEqual(reply["memories"], [{"kind": "interest", "value": "cats"}])
+        self.assertEqual(json.loads(generate.call_args.args[0]["prompt"])["context"], context)
+
     @patch.object(ai, "generate")
     def test_math_keeps_position(self, generate):
         self.set_chat("Kleiner, what is 6 times 7?")

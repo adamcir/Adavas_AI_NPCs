@@ -112,6 +112,14 @@ npc.RegisterBehavior("wander_observe", function(ent, def, memory)
         memory.leader = nil
         leader = nil
     end
+    if CurTime() >= (memory.nextEncounter or 0) then
+        memory.nextEncounter = CurTime() + 5
+        for _, other in ipairs(ents.FindInSphere(ent:GetPos(), 300)) do
+            if other ~= ent and other:GetClass() == "adava_ai_base" and visible(ent, other, 300) then
+                AdavaAI.Memory.RecordEvent(ent, "met", other)
+            end
+        end
+    end
     local scene, visitor, prop, objects = senses.Describe(ent, def.perceptionRadius)
     if leader and ent:GetRangeTo(leader) > 130 then return "follow", leader end
     local choice, route = AdavaAI.Decisions.Choose(ent, def, memory, visitor, prop, scene, objects)
@@ -202,7 +210,11 @@ end)
 
 npc.RegisterAction("inspect", function(ent, def, memory, object)
     if not IsValid(object) or not propClasses[object:GetClass()] then return "cancelled" end
-    return face(ent, nil, 2 + 2 * (def.personality.curiosity or 0.5), object, def.perceptionRadius)
+    local result = face(ent, nil, 2 + 2 * (def.personality.curiosity or 0.5), object, def.perceptionRadius)
+    if result == "success" and IsValid(object) then
+        AdavaAI.Memory.RecordEvent(ent, "inspected", nil, string.GetFileFromFilename(object:GetModel() or "unknown"))
+    end
+    return result
 end)
 
 npc.RegisterAction("observe", function(ent, def, memory, target)
@@ -289,6 +301,7 @@ local function walk(ent, def, memory, route)
         coroutine.yield()
     end
     if ent:GetRangeTo(goal) > 48 then return blocked() end
+    AdavaAI.Memory.RecordEvent(ent, "arrived")
     animate(ent, ACT_IDLE)
     if IsValid(route.target) and not memory.attention then
         face(ent, route.target:GetPos(), 1)
@@ -308,5 +321,7 @@ npc.RegisterAction("wander", function(ent, def, memory)
     local goal = ent:GetPos() + direction * math.Rand(0.35, 1) * def.wanderRadius
     local area = navmesh.GetNearestNavArea(goal, false, 128, true, true)
     if not IsValid(area) or area:IsUnderwater() then return failed(ent, memory) end
-    return walk(ent, def, memory, { pos = area:GetClosestPointOnArea(goal) })
+    local point = area:GetClosestPointOnArea(goal)
+    if AdavaAI.Memory.Cautious(ent, point) then return "cancelled" end
+    return walk(ent, def, memory, { pos = point })
 end)

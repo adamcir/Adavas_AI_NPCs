@@ -30,12 +30,13 @@ function routes.Offer(ent, def, memory, visitor, prop, scene, objects)
     if not navmesh.IsLoaded() or memory.leader then return offered end
     local start = ent:GetPos()
     local list = {}
-    local function consider(label, point, target)
+    local function consider(label, point, target, place)
         local area = navmesh.GetNearestNavArea(point, false, 96, true, true)
         if not IsValid(area) or area:IsUnderwater() then return end
         local goal = area:GetClosestPointOnArea(point)
         local d = start:Distance(goal)
         if d < 72 or d > def.wanderRadius + 32 then return end
+        if AdavaAI.Memory.Cautious(ent, goal) then return end
         if memory.blockedGoal and CurTime() < memory.blockedUntil and goal:DistToSqr(memory.blockedGoal) < 96^2 then return end
         for _, other in pairs(offered) do
             if goal:DistToSqr(other.pos) < 64^2 then return end
@@ -49,6 +50,7 @@ function routes.Offer(ent, def, memory, visitor, prop, scene, objects)
             heightChange = math.Round(goal.z - start.z)
         }
         path:Invalidate()
+        if place then details.place, details.visits = place.name, place.visits end
         if visitor then details.distanceToPlayer = math.floor(goal:Distance(visitor:GetPos())) end
         if prop then details.distanceToProp = math.floor(goal:Distance(prop:GetPos())) end
         if target and target ~= visitor then details.object = string.GetFileFromFilename(target:GetModel() or "unknown") end
@@ -70,8 +72,18 @@ function routes.Offer(ent, def, memory, visitor, prop, scene, objects)
             approach(label, object, 95)
         end
     end
-    approach("player", visitor, 125)
+    local personal = scene.character and scene.character.personal
+    local trust = personal and personal.relationship.trust or 0
+    if trust > -15 then approach("player", visitor, trust >= 20 and 100 or 125) end
+    local count = 0
+    for _, place in ipairs(AdavaAI.Memory.Destinations(ent)) do
+        if #list >= 8 or count >= 2 then break end
+        local before = #list
+        consider(count == 0 and "known" or "second_known", place.pos, nil, place)
+        if #list > before then count = count + 1 end
+    end
     for _, direction in ipairs(directions) do
+        if #list >= 8 then break end
         local forward = Angle(0, ent:GetAngles().y + direction[2], 0):Forward()
         consider(direction[1], start + forward * def.wanderRadius * 0.8)
     end

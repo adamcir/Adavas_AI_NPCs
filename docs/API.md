@@ -73,3 +73,14 @@ Each JSON file can contain up to 256 KiB. The loader validates profile fields an
 The worker classifies the listener before choosing an intent. Valid intents are talk, follow, stop, stay, resume, inspect and observe. Only the verified speaker can become the leader. A second player cannot override it. The game controls paths, stopping distance and entity validity. A chat job receives per-listener context with profile, personality, navigation, environment, following status and the speaker's personal history. After validating the result the game writes result.json so the worker can distinguish the proposed speech from the line actually delivered.
 
 Reload the map after editing registrations. Running the loader again preserves the active registry.
+
+## Persistent character memory
+
+The server permits one live entity per registered ID. A duplicate spawn returns `nil` and an error. Removing a character releases its ID. Different IDs can use the same model. Identity, background and personality are static.
+
+- `AdavaAI.NPC.GetCharacterID(ent)` returns the stable ID of a live registered entity or nil. It skips copying the action memory.
+- `AdavaAI.Memory.Context(id, ply)` returns a copy of the player's relationship and last 12 exchanges or notices. Conversation builds familiarity. Damage costs 15 trust, defending the character against a recent NPC attacker earns 5. Damage is grouped into five-second incidents. Trust ranges from -100 to 100. At -15 or below, autonomous invitations and approaches to this player are suppressed.
+- `AdavaAI.Memory.RecordEvent(ent, kind, actor, detail)` records a server-confirmed event. Supported kinds are hurt, helped, met, arrived and inspected. Pass a player, another registered entity or nil. Only call this from trusted server code. Matching events merge. Each shared or private record retains 128 experiences.
+- `AdavaAI.Memory.RememberPlace(ent, name, danger)` returns a map-local place ID at the character's position. Nearby reachable points merge within 192 units. Up to 64 places persist per map. Danger discourages autonomous travel for one minute per caution point. Safe visits reduce caution. Up to two reachable familiar destinations supplement ordinary choices.
+- `AdavaAI.Memory.Recall(id, ply, ent, topic)` returns up to five relevant past memories. A nil speaker selects shared knowledge only. Chat and autonomous decisions receive these entries as `recall`. Current perception determines what is visible.
+- Chat responses can include up to two `memories` suggestions with `kind` and `value`. A value must occur verbatim in the speaker's latest message. Personal statements (name, interest, preference) are private and replace the previous statement of that kind. A place name applies to the NPC's position when the speaker is within 192 units. Suggestions cannot set trust, coordinates or profile fields.

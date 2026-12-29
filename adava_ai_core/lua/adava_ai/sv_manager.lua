@@ -1,5 +1,6 @@
 local npc = AdavaAI.NPC
 local instances, actions, behaviors = {}, {}, {}
+local active = {}
 local limit = CreateConVar("adava_ai_limit", "16", FCVAR_ARCHIVE, "Maximum NPC count", 1, 128)
 local debugAI = CreateConVar("adava_ai_debug", "0", FCVAR_REPLICATED, "Show NPC states", 0, 1)
 
@@ -24,6 +25,12 @@ function npc.RegisterAction(id, handler)
     return register(actions, id, handler)
 end
 
+-- Memory and navigation often need just the stable ID, not a deep copy of the active plan.
+function npc.GetCharacterID(ent)
+    local bot = instances[ent]
+    if IsValid(ent) and bot then return bot.id end
+end
+
 function npc.GetInstance(ent)
     local bot = instances[ent]
     if IsValid(ent) and bot then
@@ -31,11 +38,12 @@ function npc.GetInstance(ent)
     end
 end
 
-function npc.Character(ent, ply)
+function npc.Character(ent, ply, topic)
     local bot = instances[ent]
     if not bot or not IsValid(ent) then return end
     local def = bot.def
     local context = {
+        recall = AdavaAI.Memory.Recall(bot.id, ply, ent, topic),
         holding = IsValid(bot.memory.hold),
         profile = def.profile, personality = def.personality,
         following = IsValid(bot.memory.leader) and (bot.memory.leader == ply and "you" or "someone else") or "nobody"
@@ -109,25 +117,39 @@ function npc.Spawn(id, pos, ang, owner)
         hook.Run("PlayerSpawnSENT", owner, "adava_ai_base") == false) then
         return nil, "spawn denied"
     end
+    if active[id] then return nil, "Character already active" end
     if table.Count(instances) >= limit:GetInt() then return nil, "NPC limit reached" end
     if not util.IsValidModel(def.model) then return nil, "missing model: " .. def.model end
 
-    local ent = ents.Create("adava_ai_base")
-    if not IsValid(ent) then return nil, "cannot create NextBot" end
+    active[id] = true
+    local ok, ent = pcall(ents.Create, "adava_ai_base")
+    if not ok or not IsValid(ent) then
+        active[id] = nil
+        return nil, "cannot create NextBot"
+    end
+    active[id] = ent
     local bot = { id = id, def = def, memory = {}, state = "idle" }
     instances[ent] = bot
     ent:CallOnRemove("AdavaCleanup", function(removed)
         instances[removed] = nil
+        if active[id] == removed then active[id] = nil end
         if bot.action then event("ActionFinished", removed, bot.action, "cancelled") end
         event("NPCRemoved", removed, id)
     end)
-    ent:SetPos(pos)
-    ent:SetAngles(ang)
-    ent:SetModel(def.model)
-    if owner then ent:SetCreator(owner) end
-    ent:Spawn()
-    if not IsValid(ent) then return nil, "spawn failed" end
-    ent:Activate()
+    local spawned, reason = pcall(function()
+        ent:SetPos(pos)
+        ent:SetAngles(ang)
+        ent:SetModel(def.model)
+        if owner then ent:SetCreator(owner) end
+        ent:Spawn()
+        if IsValid(ent) then ent:Activate() end
+    end)
+    if not spawned or not IsValid(ent) then
+        if IsValid(ent) then ent:Remove() end
+        if active[id] == ent then active[id] = nil end
+        instances[ent] = nil
+        return nil, "spawn failed: " .. tostring(reason or "removed")
+    end
     ent:SetNWString("AdavaState", "idle")
     event("NPCSpawned", ent, id)
     return ent

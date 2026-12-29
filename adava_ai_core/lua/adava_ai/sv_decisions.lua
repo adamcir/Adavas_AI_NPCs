@@ -120,13 +120,13 @@ function decisions.Choose(ent, def, memory, visitor, prop, scene, objects)
             return "move_to", plan
         end
         local speech = choice.speech
-        if choice.action == "invite" and (not visitor or memory.leader or ent:GetRangeTo(visitor) < 150
+        if choice.action == "invite" and (not visitor or memory.leader or ent:GetRangeTo(visitor) < 120
             or (prop and scene.object.onFire)) then
             report(choice.id, "invitation cancelled")
             return
         end
         local delivered
-        if choice.item and visitor ~= choice.target then speech = nil end
+        if visitor ~= choice.target then speech = nil end
         if visitor and now >= (memory.nextSpeech or 0) and speech ~= memory.lastSpeech and
             chat.Initiate(ent, visitor, def.name, speech) then
             memory.nextSpeech = now + 30
@@ -146,11 +146,13 @@ function decisions.Choose(ent, def, memory, visitor, prop, scene, objects)
     if pending or chat.Waiting() or now < (memory.nextDecision or 0) then return "idle" end
     scene.name = def.name
     scene.character = AdavaAI.NPC.Character(ent, visitor)
+    local personal = scene.character.personal
+    local trust = personal and personal.relationship.trust or 0
     scene.current = ent:GetNWString("AdavaState")
     scene.previous = memory.previousChoice
     scene.target = visitor and "player" or (prop and "prop" or "none")
-    scene.canInvite = visitor and not memory.leader and not chat.InConversation(visitor)
-        and now >= (memory.nextSpeech or 0) and scene.player.distance >= 150 or false
+    scene.canInvite = visitor and trust > -15 and not memory.leader and not chat.InConversation(visitor)
+        and now >= (memory.nextSpeech or 0) and scene.player.distance >= (trust >= 20 and 120 or 150) or false
     if scene.canInvite and prop and memory.lastDiscovery ~= prop and not scene.object.onFire then
         scene.discovery = true
     end

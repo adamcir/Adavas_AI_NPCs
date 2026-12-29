@@ -103,7 +103,7 @@ function chat.Next()
                 local scene = { kind = "chat", listeners = names, message = job.text, speaker = job.ent:Nick(), characters = {} }
                 for _, name in ipairs(names) do
                     local bot = job.offered[name]
-                    local context = AdavaAI.NPC.Character(bot, job.ent)
+                    local context = AdavaAI.NPC.Character(bot, job.ent, job.text)
                     context.environment = AdavaAI.Senses.Describe(bot)
                     context.navigation = navmesh.IsLoaded()
                     scene.characters[name] = context
@@ -150,7 +150,7 @@ function chat.Receive(job, choice)
     job.delivery = { recipient = choice.recipient, speech = speech, intent = intent }
     local instance = AdavaAI.NPC.GetInstance(ent)
     if not instance then return "removed" end
-    AdavaAI.Memory.Remember(instance.id, ply, job.text, speech, intent)
+    AdavaAI.Memory.Remember(instance.id, ply, job.text, speech, intent, choice.memories, ent)
     speaker.last = { character = choice.recipient, player = job.text, reply = speech, sight = choice.sight == true }
     speaker.bot = ent
     speaker.untilTime = RealTime() + 45
