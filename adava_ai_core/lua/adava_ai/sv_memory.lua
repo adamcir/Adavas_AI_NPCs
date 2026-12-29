@@ -248,7 +248,7 @@ function memory.Remember(id, ply, message, reply, intent, suggestions, ent)
                 or text:find("tady tomu říkáme ", 1, true) or text:find("tomuhle místu říkáme ", 1, true)
             if item.kind == "place" and naming and character == id and ent:GetRangeTo(ply) <= 192 then
                 memory.RememberPlace(ent, item.value)
-            elseif item.kind == "name" or item.kind == "interest" or item.kind == "preference" then
+            elseif item.kind == "name" or item.kind == "real_name" or item.kind == "interest" or item.kind == "preference" then
                 for j, old in ipairs(state.claims) do
                     if old.kind == item.kind then table.remove(state.claims, j) break end
                 end
@@ -270,9 +270,12 @@ function memory.Recall(id, ply, ent, topic)
     local function offer(item, bonus, label)
         local age = math.max(0, now - item.used)
         local score = bonus + item.importance + 5 / (1 + age / 86400)
-        if item.kind == "name" and isstring(topic) then
+        if (item.kind == "name" or item.kind == "real_name") and isstring(topic) then
             local query = topic:lower()
-            if query:find("my name", 1, true) or query:find("jak se jmenu", 1, true) then score = score + 40 end
+            if query:find("my ", 1, true) or query:find("who am i", 1, true)
+                or query:find("jmenu", 1, true) or query:find("jméno", 1, true) then
+                score = score + 60
+            end
         end
         if isstring(topic) then
             local body = string.lower(label or "")

@@ -122,6 +122,60 @@ class DecisionTests(unittest.TestCase):
             ai.process(self.folder, "test")
         self.assertEqual(json.loads(logs.records[0].getMessage())["delivered"]["speech"], speech)
 
+    @patch.object(ai, "generate")
+    def test_marina_distinguishes_player_from_self(self, generate):
+        self.set_chat("What's my real name?")
+        scene = self.message["payload"]
+        name = "Marina Ida"
+        scene.update(listeners=[name], speaker="PTW Adava",
+                     characters={name: {"speaker": "PTW Adava", "recall": [],
+                                        "profile": {"biography": "My real name is Marina."}}})
+        generate.return_value = {"response": '{"recipient":1}'}
+        answer = self.send()["payload"]
+        self.assertEqual(answer["recipient"], name)
+        self.assertIn("don't know your real name", answer["speech"])
+        self.assertNotIn("Marina", answer["speech"])
+        self.assertNotIn("Adava", answer["speech"])
+        scene["characters"][name]["recall"] = [
+            {"kind": "name", "value": "Adava"}, {"kind": "real_name", "value": "Adam"}]
+        for question in ("What's my real name?", "What’s my actual name, Marina?", "Jaké je moje skutečné jméno?"):
+            scene["message"] = question
+            self.assertIn("your real name is Adam", self.send()["payload"]["speech"])
+        scene["message"] = "Marina, what is your real name?"
+        self.assertEqual(self.send()["payload"]["speech"], "My name is Marina Ida.")
+        self.assertEqual(generate.call_count, 5)
+
+    def test_explicit_introductions_and_ownership(self):
+        self.assertEqual(ai.player_statement("Marina, my real name is Adam.", "Marina Ida")["memories"],
+                         [{"kind": "real_name", "value": "Adam"}])
+        self.assertIn("yours", ai.player_statement("Marina, this book is mine.", "Marina Ida")["speech"])
+        self.assertIsNone(ai.player_statement("Is this mine or yours?", "Marina Ida"))
+        self.assertIsNone(ai.player_statement("Your name is Marina.", "Marina Ida"))
+
+    def test_names_and_interests_belong_to_player(self):
+        extract = ai.conversation_memories
+        self.assertEqual(extract("My real name is Adam.", [{"kind": "name", "value": "Adam"}]),
+                         [{"kind": "real_name", "value": "Adam"}])
+        self.assertEqual(extract("Call me AJ.", []), [{"kind": "name", "value": "AJ"}])
+        self.assertEqual(extract("Your name is Marina.", [{"kind": "name", "value": "Marina"}]), [])
+        self.assertEqual(extract("You like cats.", [{"kind": "interest", "value": "cats"}]), [])
+        self.assertIn("don't know your real name", ai.recall_answer(
+            "What is my real name?", [{"kind": "name", "value": "AJ"}]))
+        self.assertIsNone(ai.recall_answer("What is my name in Japanese?", []))
+
+    @patch.object(ai, "generate")
+    def test_mixed_pronouns_keep_roles(self, generate):
+        message = "Kleiner, I hurt my arm. This kit is mine. Can you help me?"
+        self.set_chat(message)
+        generate.side_effect = [{"response": '{"recipient":1}'}, {"response": '{"speech":"Is your arm all right?"}'}]
+        self.send()
+        request = generate.call_args.args[0]
+        dialogue = json.loads(request["prompt"])
+        self.assertEqual(dialogue["player_message"], message)
+        self.assertEqual(dialogue["npc"], "Dr. Kleiner")
+        self.assertIn("I/me/my/mine", request["system"])
+        self.assertIn("the player", dialogue["perspective"]["player_message"])
+
     def test_verified_location_and_damage(self):
         recall = [{"name": "Lab", "here": True}, {"kind": "hurt", "location": "Lab", "other": "you"}]
         self.assertIn("Lab", ai.recall_answer("What is this place called?", recall))

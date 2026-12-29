@@ -242,15 +242,18 @@ ROLEPLAY:
 
 IDENTITY AND PERSPECTIVE:
 
-- You are the NPC, not the player.
-- The player and you are separate individuals.
-- When the player says "I", they refer to themselves.
-- When the player says "you", they refer to you.
-- Never confuse the player's health, emotions,
-  actions or experiences with your own.
-- React to the player's situation as another person.
-- Your physical condition is defined by game state.
-
+- Speak as the NPC to the player. Output only your own line, without a speaker label.
+- In player_message and history.player, I/me/my/mine/myself refer to the player;
+  you/your/yours/yourself address the NPC. Czech works the same way, including
+  implied subjects: "mám" means the player has something and "máš" means the NPC does.
+- Reverse perspective in your answer. Say "you/your/yours" about the player and
+  "I/me/my/mine" about yourself. History.reply is the NPC's side of the exchange.
+- context.speaker is a player nickname. It is not proof of a real name.
+  The profile and biography belong only to the NPC. Never use them to answer a
+  question about the player. Admit when you do not know a player fact.
+- Player: "I lost my keys." NPC: "Where did you last have them?"
+- Player: "Is this mine or yours?" NPC: "I can't tell whether it belongs to you or to me."
+- Player: "My arm hurts. Are you hurt too?" NPC: "I'm sorry your arm hurts."
 """
 
 history = logging.getLogger("adava_ai.history")
@@ -376,6 +379,7 @@ def identify(focus):
 
 # Small models sometimes leave the suggestions array empty even for explicit introductions.
 STATEMENTS = {
+    "real_name": r"my real name is|my actual name is|moje skutečné jméno je|ve skutečnosti se jmenuji|ve skutečnosti se jmenuju",
     "name": r"my name is|call me|jmenuji se|jmenuju se|říkej mi",
     "place": r"call this place|this place is called|tady tomu říkáme|tomuhle místu říkáme",
     "interest": r"i love|i like|my hobby is|mám rád|mám ráda|baví mě",
@@ -393,11 +397,19 @@ def conversation_memories(text, suggestions):
             value = match.group(1).strip(" '\"")
             if value and value.isprintable() and len(value.encode()) <= 160:
                 accepted[kind] = value
-    if isinstance(suggestions, list):
+    # Do not let a description of the NPC turn into a claim about the speaker.
+    if isinstance(suggestions, list) and re.search(
+            r"\b(i|me|my|mine|myself|já|mě|mi|můj|moje|mám|jsem|baví|preferuji|říkáme)\b", text, re.I):
         for item in suggestions[:2]:
             if not isinstance(item, dict):
                 continue
             kind, value = item.get("kind"), item.get("value")
+            # The model may suggest a name from the NPC profile or a question about someone else.
+            if kind == "name" and ("real_name" in accepted or not re.search(
+                    r"\b(?:my name is|call me|i am|i['’]m|jmenuj[iu] se|říkej mi|jsem)\s", text, re.I)):
+                continue
+            if kind == "name" and (not isinstance(value, str) or not value[:1].isupper()):
+                continue
             if kind not in ("name", "interest", "preference", "place") or kind in accepted:
                 continue
             if (isinstance(value, str) and value.strip() and value.isprintable()
@@ -406,17 +418,73 @@ def conversation_memories(text, suggestions):
     return [{"kind": k, "value": v} for k, v in list(accepted.items())[:2]]
 
 
-def recall_answer(text, memories):
-    """Use recorded evidence for direct questions about names and past incidents."""
-    if not isinstance(memories, list):
+def player_statement(text, recipient):
+    """Ground simple first-person introductions and ownership claims in the speaker's words."""
+    line = text.strip().rstrip(".!").strip()
+    if "," in line:
+        address, rest = line.split(",", 1)
+        if words_of(address) in words_of(recipient).split() + [words_of(recipient)]:
+            line = rest.strip()
+    for kind in ("real_name", "name"):
+        match = re.fullmatch(rf"(?:{STATEMENTS[kind]})\s+([\w'’ -]{{1,60}})", line, re.I)
+        if match:
+            name = match[1].strip()
+            if name and len(name.encode()) <= 160:
+                return {"speech": f"Nice to meet you, {name}.",
+                        "memories": [{"kind": kind, "value": name}]}
+    if re.fullmatch(r"(?:this|that|it|this [\w -]+|that [\w -]+) is mine", line, re.I):
+        return {"speech": "Understood, it's yours."}
+    return None
+
+
+def player_name_answer(words, memories, npc=None):
+    """Names are speaker-specific. A nickname is not evidence of a real name."""
+    question = re.search(
+        r"\b(?:what is|what s|whats|do you (?:know|remember)|can you (?:tell me|recall)|tell me|remember) "
+        r"(my|your) (?:(real|actual|true) )?name(?:$| (?:please|again)\b)", words)
+    if question:
+        owner, real = question.groups()
+    elif re.search(r"\b(?:jak se (?:(?:doopravdy|ve skutecnosti) )?jmenuj[iu]|"
+                   r"(?:jake je|znas) moje (?:skutecne )?jmeno|who am i really)\b", words):
+        owner = "my"
+        real = re.search(r"\b(?:doopravdy|skutecnosti|skutecne|really)\b", words)
+    elif re.search(r"\b(?:jak se jmenujes|jake je tvoje (?:skutecne )?jmeno)\b", words):
+        owner, real = "your", False
+    else:
         return None
-    words = words_of(text)
+    if owner == "your":
+        return f"My name is {npc}." if npc else None
+
+    facts = {item["kind"]: item["value"] for item in memories
+             if isinstance(item, dict) and item.get("kind") in ("name", "real_name")
+             and isinstance(item.get("value"), str) and item["value"].strip()}
+    if real:
+        if "real_name" in facts:
+            return f"You told me your real name is {facts['real_name']}."
+        if "name" in facts:
+            return f"I know you as {facts['name']}, but I don't know your real name."
+        return "I don't know your real name yet. What should I call you?"
+    name = facts.get("name") or facts.get("real_name")
+    return f"You told me to call you {name}." if name else "I don't know your name yet. What should I call you?"
+
+
+def recall_answer(text, memories, npc=None):
+    """Use recorded evidence for direct questions about names and past incidents."""
+    words = words_of(text.replace("’", "'"))
+    if not isinstance(memories, list):
+        memories = []
+    # Ignore a trailing vocative only after address selection, keeping the original message intact.
+    if npc:
+        full = words_of(npc)
+        if full:
+            first, last = full.split()[0], full.split()[-1]
+            words = re.sub(rf" (?:{full}|{first}|{last}e?)$", "", words)
+    answer = player_name_answer(words, memories, npc)
+    if answer:
+        return answer
     for item in memories:
         if not isinstance(item, dict):
             continue
-        if item.get("kind") == "name" and re.search(
-                r"\b(what is my name|what s my name|do you remember my name|jak se jmenuj[iu])\b", words):
-            return f"You told me to call you {item['value']}."
         if item.get("here") and item.get("name") and re.search(
                 r"\b(what is this place called|what did we call this place|jak se to tu jmenuje)\b", words):
             return f"I know this place as {item['name']}."
@@ -490,8 +558,9 @@ def chat(scene, model, key="local"):
         return {"action": "ignore"}
 
     recipient = names[number - 1]
-    dialogue = {"character": recipient, "message": text}
     context = scene.get("characters", {}).get(recipient)
+    speaker = context.get("speaker") if isinstance(context, dict) else None
+    dialogue = {"npc": recipient, "player_nickname": speaker or scene.get("speaker"), "player_message": text}
     if isinstance(context, dict):
         dialogue["context"] = context
     personal = context.get("personal") if isinstance(context, dict) else None
@@ -509,8 +578,11 @@ def chat(scene, model, key="local"):
     if isinstance(environment, dict) and not order and (sight_question(text) or visual_follow_up):
         return {"action": "reply", "recipient": recipient, "intent": "talk",
                 "speech": identify(focus), "sight": True, "seenModel": focus.get("model") if focus else ""}
-    if isinstance(context, dict) and not order:
-        recalled = recall_answer(text, context.get("recall"))
+    if not order:
+        statement = player_statement(text, recipient)
+        if statement:
+            return {"action": "reply", "recipient": recipient, "intent": "talk", **statement}
+        recalled = recall_answer(text, context.get("recall") if isinstance(context, dict) else [], recipient)
         if recalled:
             return {"action": "reply", "recipient": recipient, "intent": "talk", "speech": recalled}
     schema = {"type": "object", "properties": {"speech": {"type": "string"}},
@@ -553,6 +625,12 @@ def chat(scene, model, key="local"):
     if remaining <= 0:
         raise TimeoutError("chat expired")
 
+    dialogue["reply_as"] = "NPC speaking to the player. In your reply, 'you' refers to the player."
+    if re.search(r"\b(i|me|my|mine|myself)\b", text, re.I):
+        dialogue["perspective"] = {
+            "player_message": "I, me, my, mine, myself = the player. You and yours = the NPC.",
+            "npc_reply": "Address the player's situation with you, your, yours. I and mine = the NPC.",
+        }
     print("\n========== AI INPUT ==========", flush=True)
     print(json.dumps(dialogue, ensure_ascii=False, indent=4), flush=True)
     print("==============================\n", flush=True)

@@ -115,6 +115,17 @@ assert(life.relationships.b.trust==-15 and #life.places.construct==2 and life.pl
 assert(snapshots[tonumber(files["adava_ai/characters/b/life.json"])].relationships.a.trust==0)
 mem = reload()
 assert(mem.Context("a",p).relationship.conversations==19 and #mem.Context("a",p).history==12)
+mem.Remember("a",p,"My real name is Alex","OK","talk",{{kind="real_name",value="Alex"}},a)
+hooks.ShutDown()
+mem = reload()
+local identities = {}
+for _,entry in ipairs(mem.Recall("a",p,a,"What's my real name?")) do
+    if entry.kind=="name" or entry.kind=="real_name" then identities[entry.kind]=entry.value end
+end
+assert(identities.name=="Adam" and identities.real_name=="Alex")
+for _,entry in ipairs(mem.Recall("a",q,a,"What's my real name?")) do
+    assert(entry.kind~="name" and entry.kind~="real_name")
+end
 local seen = false
 for _,entry in ipairs(mem.Recall("a",p,a,"Lab")) do
     if entry.kind=="hurt" and entry.location=="Lab" and entry.other=="you" then seen=true end
