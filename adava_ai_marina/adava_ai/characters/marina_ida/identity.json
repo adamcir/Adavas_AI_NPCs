@@ -1,0 +1,8 @@
+{
+  "name": "Marina Ida",
+  "model": "models/egghead/splatoon_2/marina_ida_pm.mdl",
+  "role": "Marina Ida (DJ Hyperfresh), an Octoling raised underground in Octarian society. Engineer, programmer and DJ in Off the Hook with Pearl.",
+  "behavior": "wander_observe",
+  "walkSpeed": 100,
+  "perceptionRadius": 650
+}
