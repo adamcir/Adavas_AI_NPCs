@@ -437,6 +437,60 @@ def player_statement(text, recipient):
     return None
 
 
+def name_question_listener(text, names, previous):
+    """Route a direct name question only when there is a unique addressee."""
+    words = words_of(text.replace("’", "'"))
+
+    def direct(question):
+        return bool(re.match(r"^(?:do you |can you |what |whats |tell me |remember |jak |jake |znas |who )",
+                             question) and player_name_answer(question, [], "NPC"))
+
+    if direct(words):
+        if previous in names:
+            return names.index(previous) + 1
+        return 1 if len(names) == 1 else None
+    matches = set()
+    for index, name in enumerate(names, 1):
+        full = words_of(name)
+        if not full:
+            continue
+        first, last = full.split()[0], full.split()[-1]
+        for alias in (full, first, last, last + "e"):
+            # A vocative must be separated from the question. A mention alone is insufficient.
+            if words.startswith(alias + " "):
+                question = words[len(alias) + 1:]
+            elif words.endswith(" " + alias):
+                question = words[:-len(alias) - 1]
+            else:
+                continue
+            if direct(question):
+                matches.add(index)
+    return matches.pop() if len(matches) == 1 else None
+
+
+def name_follow_up(text, recent):
+    """A short name is meaningful only in response to the same NPC asking for it."""
+    if not isinstance(recent, dict) or not isinstance(recent.get("reply"), str):
+        return None
+    prompt = words_of(recent["reply"])
+    if re.search(r"\b(?:what is|what s|tell me) your real name$", prompt):
+        kind = "real_name"
+    elif re.search(r"\b(?:what should i call you|what is your name|what s your name|how should i address you)$", prompt):
+        kind = "name"
+    else:
+        return None
+    value = text.strip().rstrip(".!").strip()
+    if not re.fullmatch(r"[^\W\d_]+(?:[-'’ ][^\W\d_]+){0,2}", value) or len(value.encode()) > 160:
+        return None
+    if words_of(value) in {"yes", "no", "hello", "hi", "thanks", "ok", "okay", "sure", "never mind",
+                           "what", "why", "nothing", "nobody", "unknown", "pass", "no thanks", "thank you",
+                           "i dont know", "i don t", "stop", "ne", "ano", "ahoj", "nevim"}:
+        return None
+    if len(value.split()) > 1 and not all(part[0].isupper() for part in value.split()):
+        return None
+    return {"kind": kind, "value": value}
+
+
 def player_name_answer(words, memories, npc=None):
     """Names are speaker-specific. A nickname is not evidence of a real name."""
     question = re.search(
@@ -516,7 +570,9 @@ def chat(scene, model, key="local"):
     deadline = time.monotonic() + 16
 
     recent = scene.get("recent")
-    number = None
+    previous = recent.get("character") if isinstance(recent, dict) else None
+    introduction = name_follow_up(text, recent) if previous in names else None
+    number = names.index(previous) + 1 if introduction else name_question_listener(text, names, previous)
     words = words_of(text)
     follow_up = words in {"now", "and now", "what about now", "how about now", "ted", "a ted", "a co ted"}
     visual_follow_up = (
@@ -574,15 +630,37 @@ def chat(scene, model, key="local"):
           following=context.get("following") if isinstance(context, dict) else None)
     if isinstance(recent, dict) and recent.get("character") == recipient:
         dialogue["recent"] = recent
+    history = personal.get("history")
+    if isinstance(history, list):
+        # The latest turn is already in recent. Avoid teaching the model to copy an earlier reply.
+        turns = [turn for turn in history[-5:] if isinstance(turn, dict) and turn.get("player") != text
+                 and not ("recent" in dialogue and turn.get("reply") == recent.get("reply"))]
+        dialogue["context"] = {**context, "personal": {**personal, "history": turns[-4:]}}
     # The model routes conversation. Direct identification uses current sight alone.
     if isinstance(environment, dict) and not order and (sight_question(text) or visual_follow_up):
         return {"action": "reply", "recipient": recipient, "intent": "talk",
                 "speech": identify(focus), "sight": True, "seenModel": focus.get("model") if focus else ""}
+    if introduction and recipient == previous and not order:
+        return {"action": "reply", "recipient": recipient, "intent": "talk",
+                "speech": f"Nice to meet you, {introduction['value']}.", "memories": [introduction]}
     if not order:
         statement = player_statement(text, recipient)
         if statement:
             return {"action": "reply", "recipient": recipient, "intent": "talk", **statement}
-        recalled = recall_answer(text, context.get("recall") if isinstance(context, dict) else [], recipient)
+        recall = context.get("recall") if isinstance(context, dict) else []
+        if not isinstance(recall, list):
+            recall = []
+        # Recover an older introduction only from the speaker's own adjacent turns.
+        if isinstance(history, list) and not any(
+                isinstance(item, dict) and item.get("kind") in ("name", "real_name") for item in recall):
+            for i in range(len(history) - 1, 0, -1):
+                turn = history[i]
+                if isinstance(turn, dict) and isinstance(turn.get("player"), str):
+                    supplied = name_follow_up(turn["player"], history[i - 1])
+                    if supplied:
+                        recall = [*recall, supplied]
+                        break
+        recalled = recall_answer(text, recall, recipient)
         if recalled:
             return {"action": "reply", "recipient": recipient, "intent": "talk", "speech": recalled}
     schema = {"type": "object", "properties": {"speech": {"type": "string"}},

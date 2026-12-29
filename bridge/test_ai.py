@@ -143,7 +143,48 @@ class DecisionTests(unittest.TestCase):
             self.assertIn("your real name is Adam", self.send()["payload"]["speech"])
         scene["message"] = "Marina, what is your real name?"
         self.assertEqual(self.send()["payload"]["speech"], "My name is Marina Ida.")
-        self.assertEqual(generate.call_count, 5)
+        generate.assert_not_called()
+
+    @patch.object(ai, "generate")
+    def test_marina_log_replay(self, generate):
+        npc = "Marina Ida"
+        self.set_chat("Do you know, what's my real name?")
+        scene = self.message["payload"]
+        scene.update(speaker="PTW Adava", listeners=[npc], characters={npc: {"recall": []}})
+        for message in ("Do you know, what's my real name?", "Do you know, what's my real name? Marina?",
+                        "Do you know my real name, Marina?"):
+            scene["message"] = message
+            answer = self.send()["payload"]
+            self.assertEqual(answer["recipient"], npc)
+            self.assertIn("What should I call you?", answer["speech"])
+
+        scene["recent"] = {"character": npc, "player": message, "reply": answer["speech"]}
+        scene["listeners"].insert(0, "Dr. Kleiner")
+        scene["message"] = "Adam"
+        intro = self.send()["payload"]
+        self.assertEqual(intro["recipient"], npc)
+        self.assertEqual(intro["intent"], "talk")
+        self.assertEqual(intro["memories"], [{"kind": "name", "value": "Adam"}])
+        self.assertIn("Adam", intro["speech"])
+        scene["recent"] = None
+        scene["characters"][npc]["personal"] = {"history": [
+            {"player": message, "reply": answer["speech"]}, {"player": "Adam", "reply": "Hello!"}]}
+        scene["message"] = "What's my name, Marina?"
+        self.assertIn("Adam", self.send()["payload"]["speech"])
+        generate.assert_not_called()
+
+    def test_name_routing_boundaries(self):
+        names = ["Dr. Kleiner", "Marina Ida"]
+        route = ai.name_question_listener
+        self.assertIsNone(route("What's my name?", names, None))
+        self.assertIsNone(route("Has anyone seen Marina?", names, None))
+        self.assertIsNone(route("Barney, what's my real name?", names, None))
+        self.assertEqual(route("What's my name?", names, "Dr. Kleiner"), 1)
+        self.assertEqual(route("What's my name? Marina?", names, "Dr. Kleiner"), 2)
+        self.assertIsNone(route("What's my name? Marina?", ["Marina Ida", "Marina Smith"], None))
+        self.assertIsNone(ai.name_follow_up("Adam", {"reply": "Hello!"}))
+        for text in ("No", "Hello", "Follow me", "Can you help me?", "What?", "I don't know"):
+            self.assertIsNone(ai.name_follow_up(text, {"reply": "What should I call you?"}))
 
     def test_explicit_introductions_and_ownership(self):
         self.assertEqual(ai.player_statement("Marina, my real name is Adam.", "Marina Ida")["memories"],
